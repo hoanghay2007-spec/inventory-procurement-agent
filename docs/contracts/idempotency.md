@@ -1,199 +1,200 @@
-
-# Idempotency Contract
+# IDEMPOTENCY CONTRACT
 
 ## 1. Mục đích
 
-Tài liệu quy định cơ chế Idempotency cho các thao tác có side effect trong Inventory & Procurement Planning Agent.
+Tài liệu quy định cơ chế Idempotency cho các operation có side effect trong Inventory & Procurement Planning Agent.
 
 Mục tiêu:
 
-- Ngăn một business operation bị thực hiện nhiều lần do retry.
-- Xử lý tình huống Request đã được xử lý nhưng Response bị mất.
-- Bảo đảm các Request trùng lặp không tạo thêm side effect.
-- Bảo đảm tính nhất quán giữa Inventory, Reservation và kết quả trả về.
+- Ngăn một business operation tạo side effect nhiều lần do retry.
+- Xử lý duplicate request.
+- Xử lý lost reply.
+- Xử lý concurrent request sử dụng cùng key.
+- Bảo đảm kết quả có thể replay sau khi service restart.
 
-TV4 chịu trách nhiệm Idempotency Persistence và bảo vệ side effect ở tầng Database.
-
-TV3 chịu trách nhiệm giữ nguyên Idempotency Key khi thực hiện retry qua Agent Protocol.
+Idempotency không thay thế Communication Retry và không bảo đảm exactly-once delivery của Message Broker.
 
 ## 2. Scope
 
-### 2.1. Các operation bắt buộc Idempotency
+### 2.1. Side-effect Operations
 
-| Operation | Ý nghĩa |
+Idempotency áp dụng cho:
+
+| Operation | Side Effect |
 |---|---|
-| `reserve_stock` | Tạo Reservation và giữ hàng |
-| `fulfill_reservation` | Hoàn tất Reservation |
-| `cancel_reservation` | Hủy Reservation và giải phóng hàng |
+| `reserve_stock` | Tạo Reservation và tăng `reserved` |
+| `fulfill_reservation` | Chuyển Reservation sang FULFILLED và cập nhật Inventory |
+| `cancel_reservation` | Chuyển Reservation sang CANCELLED và giải phóng `reserved` |
 
-### 2.2. Read-only operation
+### 2.2. Read-only Operations
 
-Các operation chỉ đọc không bắt buộc sử dụng Idempotency Key:
+Không bắt buộc sử dụng Idempotency-Key cho:
 
 - `search_product`
 - `check_availability`
 
-Read-only operation không được tự tạo hoặc thay đổi Reservation.
+Các operation khác chỉ được bổ sung vào scope khi các Owner thống nhất.
 
-## 3. Idempotency Key
+## 3. Key Transmission
 
-### 3.1. Tên Header
+### 3.1. HTTP
 
-Sử dụng HTTP Header:
+Đối với Direct HTTP, sử dụng HTTP Header:
 
 ```http
 Idempotency-Key: <unique-operation-key>
 ```
 
-Tên Header được thống nhất để Client và Inventory Agent sử dụng cùng một cách truyền.
-
-### 3.2. Quy tắc tạo Key
-
-- Mỗi business operation mới phải có một Idempotency Key mới.
-- Khi retry cùng một business operation, phải giữ nguyên Key.
-- Không sử dụng một Key cho hai operation độc lập.
-- Không thay đổi Key chỉ vì Request bị timeout hoặc mất Response.
-
 Ví dụ:
 
-```text
-Operation 1:
-Idempotency-Key = idem-001
-
-Retry Operation 1:
-Idempotency-Key = idem-001
-
-Operation 2:
-Idempotency-Key = idem-002
+```http
+POST /agent HTTP/1.1
+Content-Type: application/json
+Idempotency-Key: reserve-order-001
 ```
+
+Một business operation phải sử dụng cùng key khi retry.
+
+### 3.2. Broker Message
+
+Đối với Broker communication, Idempotency-Key phải được truyền qua metadata hoặc payload theo contract tích hợp.
+
+Không mặc định `message_id` là `Idempotency-Key`.
+
+Cách biểu diễn key trong Broker Transport Message cần được TV3 xác nhận với Broker Infra trước khi triển khai.
+
+### 3.3. Key Rules
+
+- Key phải được tạo ở phía khởi tạo business operation.
+- Key phải được giữ nguyên qua các lần retry của cùng operation.
+- Operation mới phải sử dụng key mới.
+- Không dùng chung một key cho hai operation độc lập.
+- Không tạo key mới chỉ vì Client không nhận được response.
 
 ## 4. Idempotency Semantics
 
-### 4.1. Key mới
+### 4.1. New Key
 
-Khi nhận một Key chưa tồn tại:
+Khi nhận key chưa tồn tại:
 
-- Kiểm tra Request.
-- Thực hiện operation.
-- Lưu kết quả xử lý.
-- Trả Response.
+1. Kiểm tra request.
+2. Claim key.
+3. Thực hiện business operation.
+4. Lưu operation result.
+5. Commit transaction.
+6. Trả response.
 
 ### 4.2. Same Key + Same Payload
 
-Nếu Key đã tồn tại và Payload tương ứng giống Request ban đầu:
+Nếu key đã tồn tại và request payload giống request ban đầu:
 
-- Không thực hiện lại business side effect.
-- Trả lại Stored Response của operation trước đó.
-
-```text
-Same Key + Same Payload
-          |
-          v
-    Find ProcessedRequest
-          |
-          v
-    Replay Stored Response
-```
+- Không thực hiện lại side effect.
+- Replay response đã lưu.
+- Giữ nguyên kết quả của operation ban đầu.
 
 ### 4.3. Same Key + Different Payload
 
-Nếu Key đã tồn tại nhưng Payload khác Request ban đầu:
+Nếu key đã tồn tại nhưng payload khác:
 
 ```text
-Same Key + Different Payload
-             |
-             v
-      IDEMPOTENCY_CONFLICT
+IDEMPOTENCY_CONFLICT
 ```
 
-Không thực hiện operation mới.
+Không thực hiện business operation mới.
 
 ### 4.4. Concurrent Same Key
 
-Nếu nhiều Request đồng thời sử dụng cùng một Key:
+Nếu nhiều request đồng thời sử dụng cùng key:
 
-- Tối đa một Request được phép thực hiện business side effect.
-- Các Request còn lại không được thực hiện side effect lần nữa.
-- Kết quả cuối cùng phải tuân theo quy tắc Same Key + Same Payload hoặc Same Key + Different Payload.
+- Chỉ một request được phép thực hiện business side effect.
+- Các request còn lại phải nhận kết quả đã xử lý hoặc conflict phù hợp.
+- Không được tạo nhiều Reservation cho cùng một operation.
 
-Cơ chế lưu trữ phải bảo đảm tính duy nhất của Idempotency Key.
+Đây là yêu cầu về business correctness, không chỉ là kiểm tra key ở application memory.
 
-## 5. Request Hash
+## 5. Request Identity
 
-Để xác định Payload có giống Request ban đầu hay không, hệ thống sử dụng `request_hash`.
+Các identifier có vai trò khác nhau:
 
-Quy tắc:
+| Identifier | Chức năng |
+|---|---|
+| `message_id` | Định danh một message |
+| `conversation_id` | Định danh workflow |
+| `trace_id` | Định danh distributed trace |
+| `Idempotency-Key` | Định danh một business operation cần chống side effect trùng |
 
-- Tạo Hash từ nội dung Request của operation.
-- Lưu Hash cùng Idempotency Key.
-- Khi nhận Request trùng Key, tính Hash của Request mới.
-- So sánh với Hash đã lưu.
+Khi retry cùng business operation:
 
-Kết quả:
+- `Idempotency-Key`: giữ nguyên.
+- `conversation_id`: giữ nguyên.
+- `trace_id`: giữ nguyên nếu cùng workflow.
+- `message_id`: tạo mới khi gửi một message retry mới theo Message Envelope Contract.
 
-```text
-Same Key + Same Request Hash
-    -> Replay Stored Response
+Broker redelivery cùng một message không đồng nghĩa với sender tạo message retry mới.
 
-Same Key + Different Request Hash
-    -> IDEMPOTENCY_CONFLICT
-```
+## 6. Persistence
 
-Request Hash dùng để kiểm tra tính nhất quán của Request, không thay thế Idempotency Key.
+TV4 chịu trách nhiệm lưu Idempotency State trong Database.
 
-**PENDING OWNER CONFIRMATION:** Thuật toán Hash và quy tắc canonicalization của JSON cần TV4 xác nhận trước khi implementation. Các thành viên không tự định nghĩa thuật toán khác nhau.
-
-## 6. Persistence Contract
-
-TV4 chịu trách nhiệm lưu trữ Idempotency Information trong Database.
+### 6.1. ProcessedRequest
 
 Các thông tin tối thiểu:
 
 | Field | Ý nghĩa |
 |---|---|
-| `idempotency_key` | Định danh duy nhất của operation |
-| `request_hash` | Hash của Request ban đầu |
-| `stored_response` | Response đã được lưu để replay |
+| `idempotency_key` | Operation key |
+| `request_hash` | Hash của request payload |
+| `stored_response` | Response ổn định của operation |
 
-Các yêu cầu:
+Database phải bảo đảm `idempotency_key` là UNIQUE.
 
-- `idempotency_key` phải có Unique Constraint.
-- `request_hash` phải được lưu để kiểm tra Payload.
-- `stored_response` phải được lưu để trả lại kết quả cũ.
-- Dữ liệu phải tồn tại sau khi Inventory Agent restart.
+### 6.2. Retention
 
 Trong phạm vi prototype:
 
-- Lưu ProcessedRequest trong Database.
-- Không yêu cầu Garbage Collection.
+- Giữ ProcessedRequest trong Database.
+- Không yêu cầu garbage collection.
 - Không yêu cầu Idempotency TTL.
 
-Cấu trúc bảng thực tế do TV4 quyết định.
+ProcessedRequest phải tồn tại sau khi service restart.
 
-## 7. Transaction Boundary
+Không lưu Idempotency State chỉ trong application memory.
 
-Đối với `reserve_stock`, các bước sau phải thuộc cùng một local Database transaction:
+## 7. Request Hash
+
+`request_hash` được dùng để phân biệt:
+
+- Same key + same payload.
+- Same key + different payload.
+
+Quy tắc:
+
+- Hash phải được tính từ nội dung request nghiệp vụ đã chuẩn hóa.
+- Không đưa các transport metadata thay đổi theo retry vào hash.
+- Không dùng `message_id` làm nội dung hash.
+- Không dùng `trace_id` làm nội dung hash.
+- Cùng một business payload phải tạo ra cùng request hash.
+
+Cách canonicalize JSON và thuật toán hash cụ thể do TV4 lựa chọn trong implementation.
+
+## 8. Transaction Boundary
+
+Đối với `reserve_stock`, toàn bộ operation phải nằm trong một local Database Transaction.
 
 ```text
 BEGIN TRANSACTION
-       |
-       v
-1. Claim / Check Idempotency Key
-       |
-       v
-2. Check Request Hash
-       |
-       v
+
+1. Claim / Check idempotency_key
+
+2. Compare request_hash
+
 3. Conditional UPDATE Inventory
-       |
-       v
+
 4. INSERT Reservation = HELD
-       |
-       v
-5. Save ProcessedRequest + Response
-       |
-       v
-COMMIT
+
+5. Save ProcessedRequest + stored_response
+
+6. COMMIT
 ```
 
 Nếu bất kỳ bước nào thất bại:
@@ -202,143 +203,174 @@ Nếu bất kỳ bước nào thất bại:
 ROLLBACK
 ```
 
-Không được xảy ra tình trạng:
+Không được xảy ra trường hợp:
 
 - Inventory đã tăng `reserved` nhưng Reservation không tồn tại.
-- Reservation đã được tạo nhưng Stored Response không được lưu.
-- Request được đánh dấu đã xử lý trong khi business operation chưa commit thành công.
+- Reservation đã tạo nhưng ProcessedRequest không được lưu.
+- ProcessedRequest báo thành công trong khi business operation rollback.
 
-### 7.1. Reservation State Transitions
-
-Các thao tác `FULFILL`, `CANCEL`, `EXPIRE` cũng phải bảo đảm atomicity giữa:
-
-- Kiểm tra Reservation đang ở trạng thái `HELD`.
-- Cập nhật Reservation State.
-- Cập nhật Inventory.
-- Lưu kết quả operation và Idempotency Information tương ứng.
-
-Chỉ một transition được phép thắng khi nhiều operation đồng thời tranh cùng Reservation.
-
-Chi tiết State Machine xem `reservation.md`.
-
-### 7.2. External Calls
-
-Không giữ Database transaction mở trong khi:
+Không giữ Database Transaction mở khi:
 
 - Gọi LLM.
 - Gọi Registry.
 - Gọi Supplier Agent.
 - Thực hiện network request.
 
-Các thao tác network phải nằm ngoài transaction cập nhật Inventory và Reservation.
+### 8.1. Fulfill / Cancel
 
-## 8. Retry và Message Identity
+Các operation `fulfill_reservation` và `cancel_reservation` cũng phải bảo đảm:
 
-Khi một Request bị timeout hoặc mất Response:
+- Check Idempotency-Key.
+- Kiểm tra request hash.
+- Kiểm tra Reservation state.
+- Cập nhật Reservation.
+- Cập nhật Inventory.
+- Lưu operation result.
 
-- TV3 được phép retry nếu lỗi thuộc nhóm transient theo Error Model.
-- Idempotency Key phải được giữ nguyên.
-- `message_id` phải là định danh mới cho mỗi lần gửi.
-- `conversation_id` được giữ nguyên trong cùng workflow.
-- `trace_id` được giữ nguyên trong cùng workflow.
+Các thay đổi liên quan phải nằm trong cùng transaction.
 
-Ví dụ:
+## 9. Lost Reply Handling
 
-| Field | Request đầu | Retry |
-|---|---|---|
-| `message_id` | `msg-001` | `msg-002` |
-| `conversation_id` | `conv-001` | `conv-001` |
-| `trace_id` | `trace-001` | `trace-001` |
-| `Idempotency-Key` | `idem-001` | `idem-001` |
+Lost reply xảy ra khi:
 
-Không nhầm lẫn:
-
-- `message_id`: định danh một Message.
-- `conversation_id`: định danh Workflow/Conversation.
-- `trace_id`: định danh luồng theo dõi xuyên suốt.
-- `Idempotency-Key`: định danh một business operation cần chống thực hiện trùng.
-
-## 9. Lost Response Scenario
+1. Client gửi request.
+2. Server thực hiện business operation thành công.
+3. Database commit.
+4. Response bị mất hoặc Client timeout.
+5. Client retry cùng business operation.
 
 Ví dụ:
 
-1. Client gửi `reserve_stock` với Key `idem-001`.
-2. Inventory Agent xử lý thành công.
-3. Reservation được tạo và Inventory được cập nhật.
-4. Response bị mất trên đường truyền.
-5. Client retry với cùng Key `idem-001`.
-6. Inventory Agent tìm thấy ProcessedRequest.
-7. Inventory Agent trả lại Stored Response.
+```text
+Client
+  |
+  | reserve_stock
+  | Idempotency-Key: key-001
+  v
+Inventory Agent
+  |
+  | Create Reservation
+  | Commit Database Transaction
+  v
+Database
+  |
+  | Response lost
+  v
+Client timeout
+  |
+  | Retry same key-001
+  v
+Inventory Agent
+  |
+  | Find ProcessedRequest
+  | Compare request_hash
+  | Replay stored_response
+  v
+Client receives original result
+```
 
-Kết quả:
+Quy tắc:
 
-- Chỉ có một Reservation được tạo.
-- `reserved` chỉ tăng một lần.
-- Client nhận được kết quả của operation ban đầu.
+- Không tạo Reservation mới khi retry.
+- Không tăng `reserved` lần thứ hai.
+- Trả lại stored response của operation ban đầu.
+- Không yêu cầu Client tạo key mới chỉ vì timeout.
 
-Không được tạo Reservation mới khi xử lý Retry.
+## 10. Reservation State Transition
 
-## 10. Error Handling
+Idempotency áp dụng cho:
 
-Error Code liên quan:
+- `FULFILL`
+- `CANCEL`
+- `EXPIRE`
 
-| Error Code | Ý nghĩa |
+Không được thực hiện lại Inventory effect khi operation bị retry.
+
+Ví dụ:
+
+Retry `FULFILL` không được trừ `on_hand` hai lần.
+
+Retry `CANCEL` không được giảm `reserved` hai lần.
+
+Retry `EXPIRE` không được giải phóng tồn kho hai lần.
+
+Chỉ transition hợp lệ từ `HELD` mới được phép cập nhật Inventory theo Reservation State Machine.
+
+## 11. Communication Retry Boundary
+
+### 11.1. TV3 Responsibilities
+
+TV3 chịu:
+
+- Timeout.
+- Network retry.
+- Giữ nguyên Idempotency-Key.
+- Message correlation.
+- Propagate `conversation_id` và `trace_id`.
+- Xử lý Agent Unavailable.
+- Chuyển request retry tới Inventory Agent.
+
+TV3 không chịu Database Deduplication hoặc Side-effect Protection.
+
+### 11.2. TV4 Responsibilities
+
+TV4 chịu:
+
+- Unique Idempotency-Key.
+- Request Hash.
+- Stored Response.
+- Deduplication.
+- Replay.
+- Conflict.
+- Transaction Rollback.
+- At-most-one Business Side Effect.
+- Persistence sau restart.
+
+TV4 là Owner duy nhất của Idempotency Persistence và Business Correctness.
+
+## 12. Required Tests
+
+Các test tối thiểu:
+
+| Test Case | Expected Result |
 |---|---|
-| `IDEMPOTENCY_CONFLICT` | Cùng Key nhưng Payload khác |
-| `TIMEOUT` | Operation không nhận được Response trong thời gian quy định |
-| `AGENT_UNAVAILABLE` | Agent đích không khả dụng |
-| `INTERNAL_ERROR` | Lỗi nội bộ khi xử lý operation |
+| New key | Operation thực hiện một lần |
+| Same key + same payload | Replay response cũ |
+| Same key + different payload | `IDEMPOTENCY_CONFLICT` |
+| Concurrent same key | Tối đa một side effect |
+| Lost reply + retry | Không tạo side effect thứ hai |
+| Restart + retry | Replay được stored response |
+| Retry FULFILL | Không trừ `on_hand` hai lần |
+| Retry CANCEL | Không release `reserved` hai lần |
+| Transaction rollback | Không lưu operation thành công giả |
 
-Không retry `IDEMPOTENCY_CONFLICT`.
+TV4 chịu implementation và correctness tests.
 
-Khi timeout, không được mặc định rằng operation chưa được thực hiện. Client hoặc Agent phải retry với cùng Idempotency Key để nhận lại kết quả đã lưu nếu operation trước đó đã commit.
+TV1 hỗ trợ Load Generator qua Agent API.
 
-## 11. Module Ownership
+TV3 hỗ trợ communication retry và distributed test.
 
-| Thành viên | Trách nhiệm |
+## 13. Ownership
+
+| Thành phần | Owner |
 |---|---|
-| TV1 | Truyền Idempotency Key khi gửi operation và xử lý Response |
-| TV2 | Không tự triển khai Database Deduplication |
-| TV3 | Giữ nguyên Key khi retry qua Agent Protocol |
-| TV4 | Unique Constraint, Request Hash, Stored Response, Persistence và side-effect correctness |
+| Idempotency Contract | Cả nhóm |
+| Idempotency-Key transmission | TV1 + TV3 |
+| Communication Retry | TV3 |
+| Request Hash | TV4 |
+| ProcessedRequest persistence | TV4 |
+| Deduplication | TV4 |
+| Replay | TV4 |
+| Conflict handling | TV4 |
+| Transaction correctness | TV4 |
+| Load / Duplicate Request Test | TV1 + TV4 |
 
-TV4 là Owner của Idempotency Persistence.
+## 14. Pending Owner Confirmation
 
-TV3 không chịu trách nhiệm Database Deduplication hoặc bảo vệ side effect ở tầng Database.
+1. Cách truyền Idempotency-Key trong Broker Transport Message.
+2. Quy tắc canonicalize JSON trước khi tính `request_hash`.
+3. Response khi cùng key đang được một transaction khác xử lý.
+4. Cách xử lý request retry khi operation trước đó rollback.
+5. Các operation bổ sung ngoài ba operation side-effect hiện tại.
 
-## 12. Required Test Cases
-
-Các trường hợp cần kiểm thử:
-
-1. Request mới với Key mới.
-2. Same Key + Same Payload.
-3. Same Key + Different Payload.
-4. Concurrent Request sử dụng cùng Key.
-5. Lost Response sau khi operation đã commit.
-6. Retry sau timeout.
-7. Retry sau khi Inventory Agent restart.
-8. Fulfill Reservation bị retry.
-9. Cancel Reservation bị retry.
-10. Concurrent transition trên cùng Reservation.
-
-Kết quả mong đợi:
-
-- Không tạo side effect trùng.
-- Không cập nhật Inventory nhiều lần.
-- Không tạo nhiều Reservation cho cùng operation.
-- Stored Response được replay chính xác.
-- Dữ liệu Idempotency tồn tại sau restart.
-
-## 13. Pending Owner Confirmation
-
-Các nội dung cần thống nhất trước khi implementation:
-
-1. Thuật toán Hash và JSON canonicalization.
-2. Quy tắc chuẩn hóa Payload trước khi tính Hash.
-3. Cách Client sinh Idempotency Key.
-4. Quy tắc xử lý Request đồng thời trong lúc operation đầu tiên chưa commit.
-5. Response khi Request trùng Key đang được xử lý.
-6. Phạm vi Payload được dùng để tính Request Hash.
-
-Không tự ý thêm trạng thái xử lý hoặc Error Code mới nếu chưa có sự thống nhất của các Owner.
-
+Các điểm Pending không được tự ý mở rộng scope hoặc thay đổi business correctness đã thống nhất.

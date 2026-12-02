@@ -1,40 +1,77 @@
-
 # MESSAGE ENVELOPE CONTRACT
 
 ## 1. Mục đích
 
-Message Envelope là cấu trúc dữ liệu chung để các Agent trao đổi message trong hệ thống Inventory & Procurement Planning Agent.
+Message Envelope quy định cấu trúc message chung giữa Inventory Agent, Client, Base Agent và External Agent.
 
-Các module phải sử dụng thống nhất field name và semantics để có thể phát triển độc lập bằng mock request/mock response.
+Contract này được sử dụng để:
 
-## 2. Schema chung
+- Chuẩn hóa request và response.
+- Xác định Agent gửi và nhận.
+- Correlate các message thuộc cùng workflow.
+- Theo dõi request xuyên nhiều Agent.
+- Hỗ trợ asynchronous communication qua Message Broker.
+- Phân biệt message identity và business operation identity.
 
-Các field tối thiểu theo tài liệu phân công:
+Message Envelope không chứa business logic cụ thể của Inventory, Reservation hoặc Procurement.
 
-| Field | Ý nghĩa |
+## 2. Shared Message Envelope
+
+### 2.1. Các trường tối thiểu
+
+Theo phân công chung, Shared Message Envelope có các trường:
+
+| Field | Type | Ý nghĩa |
+|---|---|---|
+| `message_id` | String | Định danh duy nhất của message |
+| `conversation_id` | String | Định danh workflow/conversation |
+| `trace_id` | String | Định danh distributed trace |
+| `from` | String | Agent hoặc Client gửi message |
+| `to` | String | Agent hoặc Client nhận message |
+| `type` | String | Loại message |
+| `payload` | Object | Nội dung nghiệp vụ |
+
+Các trường bổ sung theo workflow:
+
+| Field | Type | Ý nghĩa |
+|---|---|---|
+| `reply_to` | String | Liên kết response với request gốc |
+| `timestamp` | String | Thời điểm tạo message |
+
+`reply_to` được sử dụng khi cần liên kết response với request tương ứng.
+
+`timestamp` xuất hiện trong một số ví dụ Message Envelope và là trường bắt buộc của Broker Transport Message theo Broker Guide. Tuy nhiên, requiredness của `timestamp` trong Shared Message Envelope chưa được quy định thống nhất.
+
+## 3. Message Types
+
+Các loại message được sử dụng trong workflow:
+
+| Type | Ý nghĩa |
 |---|---|
-| `message_id` | Định danh duy nhất của message |
-| `conversation_id` | Định danh workflow/conversation |
-| `trace_id` | Định danh dùng để theo dõi luồng xử lý xuyên các Agent |
-| `from` | Agent gửi message |
-| `to` | Agent nhận message |
-| `type` | Loại message |
-| `payload` | Nội dung nghiệp vụ của message |
+| `request` | Yêu cầu thực hiện một capability |
+| `response` | Kết quả phản hồi cho request |
+| `final` | Kết quả cuối cùng của workflow nếu có sử dụng |
 
-Các field bổ sung xuất hiện trong schema tại tài liệu phạm vi:
+`request` và `response` được sử dụng trong các ví dụ API Contract hiện tại.
 
-| Field | Ý nghĩa |
-|---|---|
-| `reply_to` | `message_id` của message được phản hồi |
-| `timestamp` | Thời điểm tạo message |
+`final` xuất hiện trong tài liệu kiến trúc chung của lớp; việc sử dụng trong workflow cụ thể cần được các Agent liên quan thống nhất.
 
-Lưu ý: `timestamp` xuất hiện trong ví dụ Message Envelope của tài liệu phạm vi nhưng không xuất hiện trong ví dụ API request/response. Tính bắt buộc của field này cần được nhóm xác nhận trước khi triển khai validation cứng.
+Không tự tạo thêm message type nếu chưa có contract tương ứng.
 
-## 3. Request Message
+## 4. Request Envelope
 
-Request gửi tới Inventory Agent sử dụng Message Envelope trực tiếp trong HTTP body của endpoint `POST /agent`.
+### 4.1. HTTP Request
 
-Ví dụ:
+Client gửi request trực tiếp tới:
+
+```http
+POST /agent
+Content-Type: application/json
+```
+
+HTTP body sử dụng trực tiếp Shared Message Envelope.
+
+Ví dụ theo API Contract:
 
 ```json
 {
@@ -47,25 +84,54 @@ Ví dụ:
   "payload": {
     "capability": "process_inventory_request",
     "input": {
-      "product": "PHY-LAB-01",
+      "product": "PEN-BLUE-01",
       "quantity": 30
     }
   }
 }
 ```
 
-Quy ước:
+### 4.2. Broker Request
 
-- `type` có giá trị `request`.
-- `message_id` định danh message request.
-- `conversation_id` định danh workflow.
-- `trace_id` dùng để theo dõi workflow xuyên các Agent.
-- `payload.capability` xác định capability cần gọi.
-- `payload.input` chứa dữ liệu đầu vào theo contract của capability tương ứng.
+Agent gửi request qua Broker sử dụng Broker Transport Message.
 
-## 4. Response Message
+Ví dụ theo Broker Guide:
 
-Ví dụ:
+```json
+{
+  "message_id": "msg-101",
+  "timestamp": "2026-12-01T14:30:00+00:00",
+  "from": "team_base_agent",
+  "to": "team_x_inventory",
+  "type": "request",
+  "payload": {
+    "capability": "process_inventory_request",
+    "input": {
+      "product": "PEN-BLUE-01",
+      "quantity": 30
+    }
+  }
+}
+```
+
+Broker Guide quy định payload có các field:
+
+- `message_id`
+- `timestamp`
+- `from`
+- `to`
+- `type`
+- `payload`
+
+Các field `conversation_id` và `trace_id` phải được giữ trong workflow chung nếu được tích hợp theo Shared Message Envelope.
+
+Cách truyền các field mở rộng qua Broker cần đối chiếu với Broker API thực tế trước khi triển khai.
+
+## 5. Response Envelope
+
+Response là message mới được tạo bởi Agent xử lý request.
+
+Ví dụ theo API Contract:
 
 ```json
 {
@@ -77,75 +143,168 @@ Ví dụ:
   "to": "client",
   "type": "response",
   "status": "SUCCESS",
-  "payload": {}
+  "payload": {
+    "availability": {
+      "product_id": "PEN-BLUE-01",
+      "requested_quantity": 30,
+      "available": 40,
+      "shortage": 0
+    }
+  }
 }
 ```
 
-Quy ước:
+Quy tắc:
 
-- `type` có giá trị `response`.
-- `message_id` của response là một ID mới.
-- `reply_to` tham chiếu `message_id` của request tương ứng.
-- `conversation_id` được giữ nguyên.
-- `trace_id` được giữ nguyên trong cùng workflow.
-- `from` và `to` phản ánh chiều giao tiếp của response.
-- `status` chỉ sử dụng các giá trị đã thống nhất: `SUCCESS`, `PARTIAL`, `ERROR`.
+- Response có `message_id` mới.
+- `reply_to` trỏ tới `message_id` của request gốc.
+- `conversation_id` được giữ nguyên trong cùng workflow.
+- `trace_id` được giữ nguyên trong cùng distributed trace.
+- `from` là Agent tạo response.
+- `to` là bên gửi request ban đầu.
+- `type` là `response`.
 
-## 5. Response Status
+`status` có các giá trị theo API Contract:
 
-| Status | Ý nghĩa |
-|---|---|
-| `SUCCESS` | Request được xử lý thành công |
-| `PARTIAL` | Có kết quả hữu ích nhưng một phần workflow không hoàn tất |
-| `ERROR` | Request không thể hoàn tất theo quy tắc nghiệp vụ hoặc hệ thống |
+- `SUCCESS`
+- `PARTIAL`
+- `ERROR`
 
-Ví dụ PARTIAL:
+`status` mô tả kết quả xử lý request, không phải trạng thái Reservation hoặc Agent.
 
-Supplier Agent không khả dụng nhưng Inventory Agent vẫn có thể trả Availability, shortage và warning.
+## 6. Correlation và Distributed Tracing
 
-Không tự bổ sung status mới nếu chưa được cả nhóm thống nhất.
+Các identifier có vai trò khác nhau:
 
-## 6. Retry Semantics
+| Identifier | Phạm vi | Chức năng |
+|---|---|---|
+| `message_id` | Một message | Nhận diện message |
+| `conversation_id` | Một workflow | Liên kết các message cùng workflow |
+| `trace_id` | Một distributed trace | Theo dõi xử lý xuyên Agent |
+| `reply_to` | Quan hệ request-response | Liên kết response với request |
+| `Idempotency-Key` | Một business operation | Chống thực hiện side effect trùng |
+
+Quy tắc:
+
+1. Mỗi message mới phải có `message_id` riêng.
+2. Các message thuộc cùng workflow giữ cùng `conversation_id`.
+3. Các message thuộc cùng distributed trace giữ cùng `trace_id`.
+4. Response phải liên kết với request gốc bằng `reply_to` khi field này được sử dụng.
+5. Không dùng `message_id` thay thế `conversation_id`.
+6. Không dùng `trace_id` thay thế `Idempotency-Key`.
+7. Không dùng `reply_to` thay thế `Idempotency-Key`.
+
+## 7. Retry và Message Identity
+
+Retry communication và Idempotency là hai cơ chế khác nhau.
 
 Khi retry cùng một business operation:
 
-| Field | Quy tắc |
+- Giữ nguyên `Idempotency-Key`.
+- Giữ nguyên `conversation_id`.
+- Giữ nguyên `trace_id`.
+- `message_id` của message gửi lại phải tuân thủ cơ chế retry của transport.
+
+Đối với HTTP request retry, message mới có thể mang `message_id` mới trong khi vẫn giữ business operation identity.
+
+Đối với Broker redelivery, cần phân biệt:
+
+- Redelivery của cùng message: message được Broker giao lại.
+- Retry gửi message mới: sender tạo một message mới cho cùng workflow.
+
+Không tự coi hai tình huống này là giống nhau.
+
+TV3 chịu communication retry và message correlation.
+
+TV4 chịu business deduplication, replay, conflict và at-most-one side effect.
+
+## 8. Payload Contract
+
+`payload` là JSON Object chứa nội dung nghiệp vụ.
+
+Ví dụ:
+
+```json
+{
+  "capability": "process_inventory_request",
+  "input": {
+    "product": "PEN-BLUE-01",
+    "quantity": 30
+  }
+}
+```
+
+Quy tắc:
+
+- Payload phụ thuộc capability.
+- Các Agent phải thống nhất payload schema trước khi tích hợp.
+- Không đưa thông tin Authentication Secret vào payload.
+- Không tự thay đổi field name hoặc data type.
+- Payload nghiệp vụ phải tuân thủ Structured Request và API Contract tương ứng.
+
+Broker chỉ chuyển message, không xử lý hoặc diễn giải nội dung business payload.
+
+## 9. Broker Transport Mapping
+
+Shared Message Envelope và Broker Transport Message có quan hệ nhưng không được mặc định là cùng một schema.
+
+| Field | Shared Envelope | Broker Guide |
+|---|---|---|
+| `message_id` | Có | Có |
+| `conversation_id` | Có | Không thể hiện trong transport schema tối thiểu |
+| `trace_id` | Có | Có thể truyền qua tracing context |
+| `from` | Có | Có |
+| `to` | Có | Có |
+| `type` | Có | Có |
+| `payload` | Có | Có |
+| `reply_to` | Khi cần | Không thể hiện trong transport schema tối thiểu |
+| `timestamp` | Requiredness chưa chốt | Có |
+
+TV3 chịu trách nhiệm mapping giữa Shared Message Envelope và Broker Transport Message.
+
+Mapping phải bảo toàn correlation context cần thiết cho workflow.
+
+Không tự ý loại bỏ các field cần thiết hoặc gửi field mở rộng khi chưa xác nhận Broker hỗ trợ.
+
+## 10. Validation Rules
+
+Các quy tắc validation tối thiểu:
+
+- `message_id` không được rỗng.
+- `from` không được rỗng.
+- `to` không được rỗng.
+- `type` phải thuộc loại message đã thống nhất.
+- `payload` phải là JSON Object.
+- `conversation_id` và `trace_id` phải được giữ trong workflow khi được sử dụng.
+- `reply_to` phải tham chiếu đúng request gốc khi response sử dụng field này.
+
+Các quy tắc về requiredness của `timestamp`, định dạng ID và validation schema chi tiết cần được thống nhất trước khi triển khai validator dùng chung.
+
+Message không hợp lệ phải được xử lý theo Error Model và chính sách Broker ACK tương ứng.
+
+## 11. Ownership
+
+| Nội dung | Owner |
 |---|---|
-| `message_id` | Tạo ID mới cho mỗi lần gửi lại |
-| `conversation_id` | Giữ nguyên trong cùng workflow |
-| `trace_id` | Giữ nguyên trong cùng workflow |
-| `Idempotency-Key` | Giữ nguyên đối với side-effect operation |
+| Shared Message Envelope | TV3 phối hợp nhóm |
+| HTTP Envelope validation | TV3 |
+| Broker Transport Mapping | TV3 |
+| Message ID management | TV3 |
+| Conversation correlation | TV3 |
+| Trace propagation | TV3 |
+| Response correlation | TV3 |
+| Communication retry | TV3 |
+| Business Idempotency | TV4 |
+| Payload business schema | TV2 / TV4 theo module |
 
-Retry không đồng nghĩa với Idempotency.
+## 12. Pending Owner Confirmation
 
-TV3 phụ trách communication reliability và retry. TV4 phụ trách deduplication, replay, conflict và bảo đảm at-most-one side effect.
+1. `timestamp` có bắt buộc trong Shared Message Envelope hay không.
+2. Request HTTP có cần `reply_to: null` hay được phép bỏ field.
+3. Broker Transport API có chấp nhận `conversation_id`, `trace_id` và `reply_to` trong payload hay không.
+4. Quy tắc tạo `message_id` khi sender retry gửi message mới.
+5. Quy tắc định dạng `message_id`, `conversation_id` và `trace_id`.
+6. Có sử dụng `type = final` trong workflow của nhóm hay không.
+7. Cách mapping correlation context khi Broker trả message.
 
-`Idempotency-Key` được truyền qua HTTP Header theo contract Idempotency, không tự thêm thành field trong Message Envelope.
-
-## 7. Quy tắc sử dụng
-
-1. Không tự ý đổi tên các field đã thống nhất.
-2. Không dùng `message_id` thay cho `conversation_id` hoặc `trace_id`.
-3. Response phải tham chiếu request tương ứng qua `reply_to`.
-4. Retry phải tạo `message_id` mới.
-5. Không thay đổi `conversation_id` và `trace_id` trong cùng workflow.
-6. Payload phải tuân thủ schema của capability tương ứng.
-7. Không đưa business logic riêng của module vào định nghĩa Message Envelope.
-
-## 8. Ownership
-
-| Thành viên | Trách nhiệm liên quan |
-|---|---|
-| TV1 | Tạo request và xử lý response từ Client |
-| TV2 | Xây dựng payload nghiệp vụ AI, Substitution và Procurement |
-| TV3 | Agent protocol, Message Envelope, communication và tracing |
-| TV4 | Xử lý nghiệp vụ Inventory/Reservation nhận từ Agent Core |
-
-Các thay đổi ảnh hưởng đến Message Envelope phải được các Owner liên quan thống nhất trước khi merge.
-
-## 9. Nội dung cần xác nhận trước khi đóng băng contract
-
-- [ ] `timestamp` có bắt buộc trong mọi Message Envelope hay không?
-- [ ] Request phải truyền `reply_to: null` hay được phép bỏ qua field này?
-
-Không tự quyết định hai nội dung trên trong implementation.
+Các điểm Pending phải được Owner xác nhận trước khi biến thành validation rule bắt buộc.

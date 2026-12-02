@@ -1,150 +1,266 @@
-
-# Broker Integration Contract
+# BROKER INTEGRATION CONTRACT
 
 ## 1. Mục đích
 
-Tài liệu quy định cách Inventory Agent tích hợp Message Broker trong Distributed Agent Network.
+Tài liệu quy định cách Inventory & Procurement Planning Agent tích hợp với Message Broker của lớp MI4034.
 
-Broker hỗ trợ:
+Broker được sử dụng cho asynchronous communication giữa các Agent, đặc biệt là luồng Base Agent / External Agent gửi task đến Inventory Agent.
 
-- Gửi Message giữa các Agent.
-- Nhận Message thông qua cơ chế Polling.
-- ACK sau khi xử lý Message.
-- Giữ Message khi Agent nhận tạm thời offline.
-- Retry khi xử lý Message thất bại.
-- Hỗ trợ Trace thông qua `trace_id` và `message_id`.
+TV3 chịu trách nhiệm toàn bộ Broker Integration.
 
-TV3 là Owner của Broker Integration và Agent-to-Agent Communication.
+## 2. Kiến trúc tích hợp
 
-## 2. Phạm vi sử dụng
+Inventory Agent hỗ trợ hai cơ chế tiếp nhận request:
 
-Broker được sử dụng cho giao tiếp bất đồng bộ giữa các Agent khi phù hợp.
+### 2.1. Direct HTTP
 
-Phân biệt hai cơ chế:
+Client hoặc Agent gọi trực tiếp:
 
-| Cơ chế | Mục đích |
-|---|---|
-| HTTP Request/Response | Giao tiếp trực tiếp, cần kết quả ngay |
-| Broker Messaging | Gửi Message bất đồng bộ, Agent nhận có thể xử lý sau |
+```http
+POST /agent
+```
 
-Trong phạm vi hiện tại:
+Request được chuyển vào Shared Request Dispatcher.
 
-- HTTP/JSON vẫn là giao tiếp trực tiếp chính của Inventory Agent API.
-- Broker được tích hợp để gửi và nhận Message giữa các Agent.
-- Supplier Offer hiện sử dụng HTTP Request/Response theo quyết định tích hợp của nhóm.
+### 2.2. Broker Pull
 
-Không chuyển toàn bộ API nghiệp vụ sang Broker nếu chưa có thống nhất.
+Base Agent / External Agent gửi message qua Broker. Inventory Agent chủ động polling để lấy message.
 
-## 3. Broker API
+```text
+Base Agent / External Agent
+          |
+          | POST /send
+          v
+     Message Broker
+          |
+          | GET /receive
+          v
+  Inventory Agent Broker Worker
+          |
+          v
+ Shared Request Dispatcher
+          |
+          v
+    Business Processing
+          |
+          v
+     Response Builder
+          |
+          | POST /send
+          v
+     Message Broker
+          |
+          v
+ Base Agent / External Agent
+```
 
-Theo tài liệu Broker, Agent cần sử dụng ba API chính:
+Broker Worker sử dụng chung business processing flow với Direct HTTP.
 
-| HTTP Method | Endpoint | Chức năng |
-|---|---|---|
-| POST | `/send` | Gửi Message |
-| GET | `/receive` | Nhận Message |
-| POST | `/messages/{message_id}/ack` | ACK Message |
+Không triển khai business logic riêng cho Broker.
+
+## 3. Broker API Contract
+
+Broker cung cấp ba thao tác chính.
 
 ### 3.1. Send Message
 
-Endpoint:
+**Endpoint:**
 
 ```http
 POST /send
 ```
 
-Request sử dụng JSON, bao gồm các trường:
+**Authentication:**
 
-- `message_id`
-- `timestamp`
-- `from`
-- `to`
-- `type`
-- `payload`
+```http
+Authorization: Bearer <access_token>
+Content-Type: application/json
+X-Trace-Id: <trace_id>
+```
 
-Ví dụ:
+**Request body theo Broker Guide:**
 
 ```json
 {
   "message_id": "msg-001",
-  "timestamp": "2026-12-02T09:00:00Z",
-  "from": "inventory-procurement-agent",
-  "to": "team-05-summary",
+  "timestamp": "2026-12-01T14:30:00+00:00",
+  "from": "team_base_agent",
+  "to": "team_x_inventory",
   "type": "request",
   "payload": {
-    "text": "Sample asynchronous task"
+    "capability": "process_inventory_request",
+    "input": {
+      "product": "PEN-BLUE-01",
+      "quantity": 30
+    }
   }
-}
-```
-
-Response thành công:
-
-```text
-HTTP 202 Accepted
-```
-
-Ý nghĩa:
-
-Broker đã tiếp nhận Message.
-
-`202 Accepted` không có nghĩa Agent nhận đã xử lý xong Message.
-
-Payload bên trong do các Agent gửi và nhận tự thống nhất. Broker chỉ chịu trách nhiệm chuyển Message, không xử lý business logic trong Payload.
-
-### 3.2. Receive Message
-
-Endpoint:
-
-```http
-GET /receive?agent_id=<agent_id>&wait=20
-```
-
-Chức năng:
-
-- Polling Message dành cho Agent nhận.
-- Có thể chờ tối đa 20 giây nếu chưa có Message.
-- Trả về danh sách Message phù hợp.
-
-Message được gửi tới Agent vẫn có thể được Broker giữ lại khi Agent đang offline và được nhận khi Agent hoạt động trở lại.
-
-### 3.3. ACK Message
-
-Endpoint:
-
-```http
-POST /messages/{message_id}/ack
-```
-
-Request Body:
-
-```json
-{
-  "agent_id": "team-08-news",
-  "status": "success"
-}
-```
-
-Hoặc:
-
-```json
-{
-  "agent_id": "team-08-news",
-  "status": "failed"
 }
 ```
 
 Quy tắc:
 
-- ACK `success` sau khi xử lý Message thành công.
-- ACK `failed` khi xử lý thất bại theo quy trình của Broker.
-- Không ACK `success` trước khi xử lý xong.
-- Không tự tạo endpoint ACK khác với Broker Contract.
+- `message_id`: định danh message.
+- `timestamp`: thời điểm tạo message theo ISO-8601.
+- `from`: Agent ID của bên gửi.
+- `to`: Agent ID của bên nhận.
+- `type`: loại message.
+- `payload`: nội dung message.
 
-## 4. Message Envelope
+Broker xác minh `from` phải khớp với `sub` trong JWT và yêu cầu scope `broker:send`.
 
-Message gửi qua Broker phải tuân thủ Message Envelope chung của nhóm và các field Broker yêu cầu.
+**Response:**
 
-Các field chung của nhóm:
+```http
+202 Accepted
+```
+
+`202 Accepted` có nghĩa Broker đã tiếp nhận message, không có nghĩa Agent nhận đã xử lý thành công.
+
+### 3.2. Receive Message
+
+**Endpoint:**
+
+```http
+GET /receive?agent_id=<agent_id>&wait=20
+```
+
+**Authentication:**
+
+```http
+Authorization: Bearer <access_token>
+```
+
+Quy tắc:
+
+- `agent_id` phải khớp với `sub` trong JWT.
+- Yêu cầu scope `broker:receive`.
+- `wait=20` cho phép Broker chờ tối đa 20 giây khi chưa có message.
+- Message được trả về cho đúng Agent nhận.
+- Danh tính người gửi trong message được Broker xác minh ở bước Send.
+
+Broker Worker phải xử lý trường hợp:
+
+- Có message.
+- Chưa có message.
+- Broker timeout.
+- Broker unavailable.
+- Authentication failure.
+
+Không tự giả định mọi lần polling đều trả về message.
+
+### 3.3. Acknowledge Message
+
+**Endpoint:**
+
+```http
+POST /messages/{message_id}/ack
+```
+
+**Authentication:**
+
+```http
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+**Request body:**
+
+```json
+{
+  "agent_id": "team_x_inventory",
+  "status": "success"
+}
+```
+
+Giá trị `status` theo Broker Guide:
+
+- `success`: xử lý thành công.
+- `failed`: xử lý thất bại.
+
+Broker xác minh:
+
+- `agent_id` khớp với `sub` trong JWT.
+- Agent thực hiện ACK đúng là người nhận của message.
+
+Response thành công:
+
+```http
+200 OK
+```
+
+## 4. Identity và JWT Authentication
+
+### 4.1. Lấy JWT
+
+Inventory Agent sử dụng client credentials đã được cấp khi đăng ký Agent.
+
+**Identity Token Endpoint:**
+
+```http
+POST https://identity.truongson.dev/oauth/token
+```
+
+**Authentication:** HTTP Basic
+
+- Username: `agent_id`
+- Password: `client_secret`
+
+**Form body:**
+
+```text
+grant_type=client_credentials
+resource=urn:mi4304:staging:broker
+scope=broker:send broker:receive broker:ack
+```
+
+Response minh họa:
+
+```json
+{
+  "access_token": "<access_token>",
+  "token_type": "Bearer",
+  "expires_in": 300,
+  "scope": "broker:ack broker:receive broker:send"
+}
+```
+
+JWT có thời hạn 300 giây.
+
+### 4.2. Token Management
+
+TV3 chịu trách nhiệm:
+
+- Lấy JWT khi Agent khởi động hoặc khi cần.
+- Cache token trong runtime.
+- Theo dõi thời hạn token.
+- Xin token mới trước khi token hết hạn.
+- Không yêu cầu token mới cho mọi message nếu token hiện tại còn hợp lệ.
+- Xử lý trường hợp Identity tạm thời không khả dụng.
+
+Nếu sử dụng TokenClient theo hướng dẫn Agent Team Guide, cơ chế mẫu tự cache và xin lại token trước khi hết hạn 30 giây.
+
+Không bắt buộc tự triển khai TokenClient nếu nhóm sử dụng một implementation tương thích.
+
+### 4.3. Broker Authentication Requirements
+
+| Thông số | Giá trị |
+|---|---|
+| Issuer | `https://identity.truongson.dev` |
+| Audience / Resource | `urn:mi4304:staging:broker` |
+| Scope Send | `broker:send` |
+| Scope Receive | `broker:receive` |
+| Scope ACK | `broker:ack` |
+| JWT lifetime | 300 seconds |
+
+Không tự triển khai JWT signature verification trong Inventory Agent để thay thế Broker. Broker chịu trách nhiệm xác minh token theo hạ tầng chung.
+
+## 5. Message Envelope và Correlation
+
+Broker Transport Message và Shared Message Envelope cần được phân biệt.
+
+### 5.1. Shared Message Envelope
+
+Message nghiệp vụ của nhóm sử dụng các trường chung:
 
 - `message_id`
 - `conversation_id`
@@ -154,247 +270,285 @@ Các field chung của nhóm:
 - `type`
 - `payload`
 
-Broker Guide yêu cầu thêm `timestamp` trong Request gửi qua `/send`.
+Các trường bổ sung theo workflow:
 
-Ví dụ Message:
+- `reply_to`
+- `timestamp`
+
+### 5.2. Broker Transport Fields
+
+Broker Guide yêu cầu các trường:
+
+- `message_id`
+- `timestamp`
+- `from`
+- `to`
+- `type`
+- `payload`
+
+`X-Trace-Id` được sử dụng trong HTTP request tới Broker để hỗ trợ tracing.
+
+Khi tích hợp, TV3 phải giữ được correlation context giữa Broker Transport Message và Shared Message Envelope.
+
+Không tự ý loại bỏ `conversation_id`, `trace_id` hoặc `reply_to` nếu các trường này đang được sử dụng trong workflow.
+
+Cách biểu diễn các trường mở rộng phải được TV3 đối chiếu với Broker API thực tế trước khi triển khai.
+
+### 5.3. Response Message
+
+Response gửi về Agent ban đầu là một message mới.
+
+Ví dụ:
 
 ```json
 {
-  "message_id": "msg-001",
+  "message_id": "msg-002",
   "conversation_id": "conv-001",
   "trace_id": "trace-001",
-  "timestamp": "2026-12-02T09:00:00Z",
-  "from": "inventory-procurement-agent",
-  "to": "team-05-summary",
-  "type": "request",
+  "reply_to": "msg-001",
+  "timestamp": "2026-12-01T14:31:00+00:00",
+  "from": "team_x_inventory",
+  "to": "team_base_agent",
+  "type": "response",
   "payload": {
-    "text": "Sample asynchronous task"
+    "status": "SUCCESS",
+    "availability": {
+      "product_id": "PEN-BLUE-01",
+      "requested_quantity": 30,
+      "available": 40,
+      "shortage": 0
+    }
   }
 }
 ```
 
-Lưu ý:
+Quy tắc:
 
-- `message_id` phải định danh duy nhất một Message.
-- `conversation_id` liên kết các Message trong cùng Workflow.
-- `trace_id` phục vụ Distributed Tracing.
-- `from` là Agent gửi.
-- `to` là Agent nhận.
-- `type` xác định loại Message.
-- `payload` chứa dữ liệu nghiệp vụ.
-- `timestamp` tuân theo yêu cầu Broker.
+- Response có `message_id` mới.
+- `reply_to` trỏ đến `message_id` của request gốc.
+- Giữ nguyên `conversation_id`.
+- Giữ nguyên `trace_id`.
+- `from` là Inventory Agent.
+- `to` là Agent gửi request ban đầu.
 
-**PENDING OWNER CONFIRMATION:** Cần xác nhận với Broker Team và các Owner về việc `timestamp` có bắt buộc trong Message Envelope chung hay chỉ bắt buộc với Request gửi Broker.
+## 6. Broker Worker
 
-## 5. Message Flow
+### 6.1. Responsibilities
 
-Luồng giao tiếp cơ bản:
+Broker Worker thuộc TV3, chịu trách nhiệm:
+
+1. Lấy JWT hợp lệ.
+2. Polling Broker.
+3. Nhận và parse message.
+4. Validate Message Envelope.
+5. Kiểm tra correlation fields.
+6. Chuyển request vào Shared Request Dispatcher.
+7. Nhận kết quả xử lý.
+8. Tạo response message.
+9. Gửi response qua Broker.
+10. ACK message gốc theo chính sách đã thống nhất.
+11. Ghi log và propagate Trace ID.
+
+### 6.2. Shared Dispatcher
+
+Broker Worker không được gọi trực tiếp business function riêng của TV2 hoặc TV4.
+
+Luồng:
 
 ```text
-Sender Agent
-     |
-     | POST /send
-     v
-Message Broker
-     |
-     | Store Message
-     v
-Message Queue
-     |
-     | GET /receive
-     v
-Receiver Agent
-     |
-     | Process Message
-     v
-Business Handler
-     |
-     | POST /messages/{message_id}/ack
-     v
-Message Broker
+Broker Worker
+      |
+      v
+Message Validation
+      |
+      v
+Shared Request Dispatcher
+      |
+      v
+Business Processing
+      |
+      v
+Response Builder
+      |
+      v
+Broker Worker
 ```
 
-Quy trình:
+Direct HTTP Handler cũng phải sử dụng Shared Request Dispatcher này.
 
-1. Sender tạo Message với định danh và Payload.
-2. Sender gửi Message tới Broker.
-3. Broker tiếp nhận và trả `202 Accepted`.
-4. Receiver Polling Message.
-5. Receiver xử lý Payload.
-6. Receiver gửi ACK.
-7. Broker ghi nhận kết quả ACK.
+### 6.3. Polling
 
-## 6. ACK và Duplicate Message
-
-Theo Broker Guide, cùng một Message có thể được gửi lại nếu Broker chưa nhận được ACK.
-
-Vì vậy, Receiver phải có cơ chế xử lý Message trùng.
-
-Quy tắc:
-
-- Một Message có thể được giao nhiều lần.
-- Receiver không được giả định Message chỉ đến một lần.
-- Receiver cần kiểm tra Message đã được xử lý hay chưa.
-- Chỉ xử lý business side effect một lần theo định danh operation phù hợp.
-- Gửi ACK theo quy định sau khi xử lý.
-
-Phân biệt:
-
-- `message_id`: định danh Message.
-- `Idempotency-Key`: định danh business operation cần chống side effect trùng.
-
-Hai trường này không thay thế nhau.
-
-Cùng một business operation có thể xuất hiện trong các Message khác nhau khi retry, vì vậy chỉ deduplicate bằng `message_id` là chưa đủ cho các operation có side effect.
-
-## 7. Retry và Failure Handling
-
-### 7.1. Sender
-
-Nếu gửi thất bại do mạng hoặc Broker tạm thời không khả dụng:
-
-- Thực hiện retry theo hướng dẫn Broker.
-- Không tạo business operation mới chỉ vì lần gửi trước bị lỗi.
-- Giữ nguyên định danh business operation và Idempotency Key nếu đang retry cùng operation.
-
-Tài liệu Broker mẫu mô tả cơ chế tự kết nối lại sau khoảng 3 giây.
-
-Không tự áp đặt một Retry Policy khác thay thế cơ chế của Broker khi chưa xác nhận.
-
-### 7.2. Receiver
-
-Nếu xử lý Message thất bại:
-
-- Không ACK `success`.
-- Để lỗi được xử lý theo cơ chế Broker.
-- Broker mẫu có thể gửi lại Message sau khoảng 5 giây khi Handler phát sinh lỗi.
-
-Không tự giả định mọi Broker implementation đều có cùng thời gian retry.
-
-### 7.3. Agent Offline
-
-Nếu Receiver offline:
-
-- Broker có thể giữ Message.
-- Khi Receiver hoạt động lại, Agent tiếp tục Polling.
-- Receiver xử lý Message và ACK theo quy định.
-
-Đây là một trường hợp kiểm thử bắt buộc của tích hợp Broker.
-
-## 8. Broker Authentication
-
-Theo `infra-guide.pdf`, Broker sử dụng Identity Token để xác thực và phân quyền.
-
-Thông tin staging:
-
-- Issuer: `https://identity.truongson.dev`
-- Audience: `urn:mi4304:staging:broker`
-- Scopes:
-  - `broker:send`
-  - `broker:receive`
-  - `broker:ack`
-
-Request được xác thực bằng:
+Broker Guide cho phép polling bằng:
 
 ```http
-Authorization: Bearer <access_token>
+GET /receive?agent_id=<agent_id>&wait=20
 ```
 
 Quy tắc:
 
-- Gửi Message cần scope `broker:send`.
-- Nhận Message cần scope `broker:receive`.
-- ACK cần scope `broker:ack`.
-- Token phải có đúng Audience của Broker.
-- Không chia sẻ Token giữa các Agent.
+- `wait=20` là thời gian chờ tối đa được thể hiện trong hướng dẫn.
+- Không hard-code polling frequency khi chưa đánh giá tải và khả năng vận hành.
+- Không tạo nhiều polling worker không kiểm soát cho cùng Agent ID.
+- Khi Broker unavailable, worker phải xử lý lỗi và retry có giới hạn.
+- Không polling vòng lặp tốc độ cao khi không có message.
 
-Broker kiểm tra danh tính người gửi và người nhận:
+Chu kỳ polling và số worker cụ thể do TV3 lựa chọn trong implementation, không phải Shared Contract cố định.
 
-- Khi `/send`, `from` phải khớp với `sub` đã xác minh.
-- Khi `/receive`, `agent_id` phải khớp với `sub`.
-- Khi ACK, `agent_id` phải khớp với `sub` và người nhận đã lưu của Message.
+## 7. ACK Policy và Duplicate Delivery
 
-Không tự thay đổi các quy tắc Authentication/Authorization do Infra Team quy định.
+### 7.1. ACK Policy
 
-## 9. Broker Authentication Errors
+Message gốc chỉ được ACK sau khi Broker Worker hoàn thành xử lý theo chính sách đã thống nhất.
 
-Các HTTP status được quy định:
+Đối với request nghiệp vụ cần trả response:
+
+1. Nhận message.
+2. Validate message.
+3. Chuyển request vào Shared Request Dispatcher.
+4. Nhận business result.
+5. Gửi response message qua Broker.
+6. Xác nhận gửi response thành công.
+7. ACK message gốc.
+
+Nếu bước gửi response thất bại, không được ACK message gốc như thể workflow đã hoàn tất.
+
+### 7.2. Duplicate Delivery
+
+Nếu ACK thất bại sau khi response đã được gửi thành công, Broker có thể giao lại message gốc.
+
+Consumer phải xử lý duplicate delivery an toàn.
+
+Quy tắc:
+
+- Không giả định Broker bảo đảm exactly-once processing.
+- Không thực hiện side effect lần thứ hai chỉ vì message được giao lại.
+- Side-effect operation phải tuân thủ Idempotency Contract.
+- TV3 chịu trách nhiệm nhận diện và điều phối message delivery.
+- TV4 chịu trách nhiệm business deduplication và bảo đảm at-most-one side effect.
+
+`message_id` và `Idempotency-Key` không thay thế cho nhau.
+
+### 7.3. ACK Failure
+
+Nếu ACK thất bại:
+
+- Ghi nhận lỗi.
+- Không giả định message đã được xác nhận.
+- Chấp nhận khả năng Broker giao lại message.
+- Dựa vào Idempotency để tránh side effect trùng.
+- Khi nhận lại message đã xử lý, cần khôi phục/replay response theo chính sách đã thống nhất.
+
+Cơ chế lưu trạng thái xử lý và replay response phải được TV3, TV4 thống nhất trước khi triển khai.
+
+## 8. Retry và Failure Handling
+
+### 8.1. Retry
+
+Chỉ retry lỗi transient phù hợp:
+
+- Network timeout.
+- Temporary Broker unavailable.
+- Temporary Identity unavailable.
+
+Không retry vô hạn.
+
+Khi retry:
+
+- Giữ nguyên business `Idempotency-Key` đối với cùng side-effect operation.
+- Message gửi mới phải tuân thủ quy tắc Message ID của workflow.
+- Giữ nguyên `conversation_id` và `trace_id` trong cùng workflow.
+
+### 8.2. Authentication Errors
 
 | HTTP Status | Ý nghĩa |
 |---|---|
-| `401 Unauthorized` | Thiếu Token, chữ ký sai, Token hết hạn, sai Issuer hoặc Audience |
-| `403 Forbidden` | Token hợp lệ nhưng thiếu scope hoặc danh tính không khớp |
-| `503 Service Unavailable` | Broker không thể tải lại JWKS khi cache đã hết hạn và Identity không khả dụng |
+| `401` | Thiếu Bearer Token, token không hợp lệ, hết hạn hoặc sai audience/issuer |
+| `403` | Token thiếu scope hoặc danh tính `sub` không khớp `from` / `agent_id` |
+| `503` | Broker không thể tải JWKS khi cache đã hết hạn và Identity không khả dụng |
 
-Không retry liên tục lỗi `401` hoặc `403`.
+Xử lý:
 
-Nếu nhận `503`, có thể xử lý như lỗi tạm thời theo Retry Policy chung.
+- `401`: kiểm tra token và lấy token mới nếu phù hợp.
+- `403`: không retry mù; kiểm tra scope và Agent ID.
+- `503`: xử lý như lỗi hạ tầng tạm thời, retry có giới hạn.
 
-## 10. Logging và Distributed Tracing
+### 8.3. Other Broker Errors
 
-Các thông tin cần được ghi nhận:
+| Tình huống | Hướng xử lý |
+|---|---|
+| `404` khi Send | Kiểm tra Agent ID đích và trạng thái đăng ký |
+| `202` khi Send | Broker đã nhận message, chưa chứng minh xử lý xong |
+| Receive không có message | Tiếp tục polling theo chính sách |
+| Network timeout | Retry có giới hạn |
+| ACK thất bại | Có khả năng duplicate delivery |
+| Invalid Envelope | Từ chối xử lý theo Error Model và chính sách ACK đã thống nhất |
+
+## 9. Observability và Security
+
+### 9.1. Logging
+
+Tối thiểu ghi nhận:
 
 - `trace_id`
 - `message_id`
-- Agent gửi và nhận
-- Operation
-- HTTP status
-- ACK status
-- Latency
-- Retry count
-- Error
+- `conversation_id`
+- `operation`
+- `agent_id`
+- `agent_path`
+- `latency`
+- `retry_count`
+- `http_status`
+- `error`
 
-Sử dụng `X-Trace-Id`, `trace_id` và `message_id` để nối log giữa các dịch vụ theo hướng dẫn Infra.
+Theo dõi các thao tác:
 
-Không ghi các thông tin bí mật vào log:
+- `send`
+- `receive`
+- `ack`
+- `token_acquisition`
 
-- Authorization Header
-- JWT thô
-- `client_secret`
-- Ownership credential
-- Join Token
+Ghi nhận `sub` đã được xác minh nếu thông tin này được trả về qua contract của hạ tầng.
 
-## 11. Module Ownership
+### 9.2. Sensitive Information
 
-| Thành viên | Trách nhiệm |
+Tuyệt đối không ghi vào log, trace hoặc error payload:
+
+- Authorization header.
+- JWT thô.
+- `client_secret`.
+- Ownership credential.
+- Join Token.
+
+Không commit credential hoặc file cấu hình bí mật vào Git repository.
+
+## 10. Ownership
+
+| Thành phần | Owner |
 |---|---|
-| TV1 | Gửi Request qua API và hiển thị kết quả phù hợp |
-| TV2 | Cung cấp Payload nghiệp vụ cho Agent xử lý |
-| TV3 | Broker Client, Send/Receive/ACK, Authentication integration, Retry và Trace propagation |
-| TV4 | Deduplication và side-effect correctness ở tầng Database khi Message kích hoạt Reservation |
+| Broker Worker | TV3 |
+| Broker Send / Receive / ACK | TV3 |
+| JWT acquisition / lifecycle | TV3 |
+| Polling | TV3 |
+| Message validation / dispatch | TV3 |
+| Response correlation | TV3 |
+| Communication retry | TV3 |
+| Trace propagation | TV3 |
+| Business processing | TV2 / TV4 theo module |
+| Idempotency persistence | TV4 |
+| At-most-one side effect | TV4 |
 
-TV3 chịu trách nhiệm giao tiếp mạng và tích hợp Broker.
+TV3 không thay thế business logic của TV2 hoặc transaction correctness của TV4.
 
-TV4 chịu trách nhiệm bảo đảm side effect trong Database không bị thực hiện trùng.
+## 11. Pending Owner Confirmation
 
-## 12. Required Integration Tests
+Các điểm sau cần xác nhận trước khi hoàn tất implementation:
 
-Các trường hợp cần kiểm thử:
+1. Broker có chấp nhận đầy đủ các trường mở rộng `conversation_id`, `trace_id`, `reply_to` trong transport payload hay không.
+2. Quy tắc lưu trạng thái đã xử lý và replay response khi ACK thất bại.
+3. Chính sách ACK đối với message có invalid envelope hoặc business processing thất bại.
+4. Retry policy cụ thể cho Broker Worker.
+5. Polling worker concurrency và shutdown behavior.
+6. Broker URL và cấu hình môi trường thực tế.
+7. Cách phối hợp Message ID với Idempotency-Key khi retry.
 
-1. Send Message thành công, nhận HTTP 202.
-2. Receiver Polling và nhận Message.
-3. Receiver ACK `success`.
-4. Receiver ACK `failed`.
-5. Receiver offline rồi online lại và nhận được Message.
-6. Message được gửi lại khi Broker chưa nhận ACK.
-7. Receiver xử lý Message trùng.
-8. Broker tạm thời không khả dụng.
-9. Token hết hạn.
-10. Token thiếu scope.
-11. `from` không khớp `sub`.
-12. `agent_id` không khớp `sub` khi Receive hoặc ACK.
-13. Trace ID và Message ID được nối xuyên dịch vụ.
-
-## 13. Pending Owner Confirmation
-
-Các nội dung cần TV3 xác nhận trước khi implementation:
-
-1. Broker có được sử dụng cho luồng nghiệp vụ cụ thể nào ngoài tích hợp minh chứng hay không.
-2. `timestamp` có bắt buộc trong Message Envelope chung hay chỉ bắt buộc ở `/send`.
-3. Cách tích hợp Message Envelope của nhóm với Broker Envelope.
-4. Retry Policy chính thức của Broker Client.
-5. Cách lưu trạng thái Message đã xử lý ở Receiver.
-6. Cách lấy và refresh Identity Token.
-7. Cách cấu hình Broker URL theo môi trường.
-
-Không tự ý thay đổi Broker Endpoint, Payload yêu cầu, ACK protocol hoặc Authentication Contract.
+Các điểm chưa xác nhận không được tự ý biến thành yêu cầu bắt buộc của Broker API.

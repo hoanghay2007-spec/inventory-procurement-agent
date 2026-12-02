@@ -1,46 +1,62 @@
-
-# API Contract
+# API CONTRACT
 
 ## 1. Mục đích
 
-Tài liệu này định nghĩa giao diện HTTP giữa Client và Inventory Agent, bao gồm:
+Tài liệu quy định giao tiếp HTTP giữa Client và Inventory & Procurement Planning Agent.
+
+API Contract là giao diện tích hợp chính giữa:
+
+- TV1 – Frontend, Client & Test Support.
+- TV3 – Agent Core & Distributed Integration.
+
+Contract quy định:
 
 - Endpoint và HTTP method.
-- Cấu trúc Request và Response.
-- Cách sử dụng Message Envelope.
+- Request Envelope.
+- Response Envelope.
 - Response status.
-- Trace information.
-- Cách truyền Idempotency Key.
-- Health Check.
+- Error handling.
+- Timeout và retry boundary.
+- Trace propagation.
+- Idempotency-Key.
 
-TV3 chịu trách nhiệm triển khai Agent API và xử lý giao tiếp ở tầng network. TV1 sử dụng API để gửi yêu cầu và hiển thị kết quả.
-
-Tài liệu này chỉ quy định giao diện chung, không triển khai business logic của các module.
+Business logic thuộc TV2 và TV4 không được định nghĩa lại trong API Contract.
 
 ## 2. Core Endpoints
 
-| Method | Endpoint | Mục đích |
+| Endpoint | Method | Chức năng |
 |---|---|---|
-| `POST` | `/agent` | Tiếp nhận Request và thực hiện capability tương ứng |
-| `GET` | `/health` | Kiểm tra trạng thái hoạt động của Inventory Agent |
+| `/agent` | POST | Tiếp nhận request nghiệp vụ |
+| `/health` | GET | Kiểm tra trạng thái Inventory Agent |
 
-Các capability nghiệp vụ được gọi thông qua `POST /agent`, không tạo endpoint HTTP riêng cho từng capability trong contract hiện tại.
+Các capability nghiệp vụ được gọi thông qua `POST /agent`.
 
-## 3. Request Contract
+Broker Pull là một cơ chế tiếp nhận riêng, được mô tả trong `broker-integration.md`. Broker Worker phải chuyển request vào cùng Shared Request Dispatcher với HTTP API.
 
-### 3.1. HTTP Request
+## 3. HTTP Request
 
-- Method: `POST`
-- Endpoint: `/agent`
-- Body: JSON.
-- HTTP body sử dụng trực tiếp cấu trúc `Message Envelope`.
-
-Ví dụ:
+### 3.1. Request Headers
 
 ```http
-POST /agent
+POST /agent HTTP/1.1
 Content-Type: application/json
+X-Trace-Id: trace-001
+Idempotency-Key: <key-for-side-effect-operation>
 ```
+
+Quy tắc:
+
+- `Content-Type` là `application/json`.
+- `X-Trace-Id` dùng để propagate distributed trace.
+- `Idempotency-Key` sử dụng cho các operation có side effect theo Idempotency Contract.
+- Không yêu cầu Idempotency-Key cho các operation chỉ đọc.
+- Không truyền JWT hoặc credential trong business payload.
+
+### 3.2. Request Body
+
+HTTP body sử dụng trực tiếp Shared Message Envelope.
+
+Ví dụ:
 
 ```json
 {
@@ -53,45 +69,33 @@ Content-Type: application/json
   "payload": {
     "capability": "process_inventory_request",
     "input": {
-      "product": "PHY-LAB-01",
+      "product": "PEN-BLUE-01",
       "quantity": 30,
-      "deadline": "2026-12-05T17:00:00+07:00",
-      "budget": 2000000,
-      "currency": "VND",
       "allow_substitute": false,
-      "require_reservation": true,
-      "constraints": {}
+      "require_reservation": true
     }
   }
 }
 ```
 
-### 3.2. Request Fields
+Quy tắc:
 
-| Field | Ý nghĩa |
-|---|---|
-| `message_id` | Định danh duy nhất của message |
-| `conversation_id` | Định danh cuộc hội thoại hoặc workflow |
-| `trace_id` | Định danh dùng để theo dõi luồng xử lý |
-| `from` | Agent hoặc Client gửi Request |
-| `to` | Agent nhận Request |
-| `type` | Loại message, ở đây là `request` |
-| `payload.capability` | Capability cần gọi |
-| `payload.input` | Dữ liệu nghiệp vụ theo Structured Request Contract |
+- `message_id`: định danh request message.
+- `conversation_id`: định danh workflow.
+- `trace_id`: định danh distributed trace.
+- `from`: bên gửi request.
+- `to`: Inventory Agent ID.
+- `type`: `request`.
+- `payload.capability`: capability được yêu cầu.
+- `payload.input`: dữ liệu đầu vào theo Structured Request Contract.
 
-Các trường trong Message Envelope phải tuân theo `message-envelope.md`.
+Request phải tuân thủ `message-envelope.md` và `structured-request.md`.
 
-Dữ liệu bên trong `payload.input` phải tuân theo `structured-request.md`.
+## 4. HTTP Response
 
-## 4. Response Contract
+### 4.1. Response Body
 
-### 4.1. Response Structure
-
-Response sử dụng Message Envelope và bổ sung:
-
-- `reply_to`: tham chiếu đến `message_id` của Request.
-- `status`: trạng thái xử lý.
-- `payload`: kết quả nghiệp vụ hoặc thông tin lỗi.
+Response sử dụng Shared Message Envelope.
 
 Ví dụ:
 
@@ -105,166 +109,293 @@ Ví dụ:
   "to": "client",
   "type": "response",
   "status": "SUCCESS",
-  "payload": {}
+  "payload": {
+    "availability": {
+      "product_id": "PEN-BLUE-01",
+      "requested_quantity": 30,
+      "on_hand": 50,
+      "reserved": 10,
+      "available": 40,
+      "shortage": 0,
+      "procurement_required": false
+    },
+    "substitution": null,
+    "procurement_plan": null,
+    "reservation": {
+      "reservation_id": "res-001",
+      "status": "HELD"
+    }
+  }
 }
 ```
+
+Quy tắc:
+
+- Response có `message_id` mới.
+- `reply_to` trỏ đến request message tương ứng.
+- `conversation_id` được giữ nguyên trong workflow.
+- `trace_id` được giữ nguyên trong distributed trace.
+- `from` là Inventory Agent.
+- `to` là bên gửi request.
+- `type` là `response`.
+
+Các object trong `payload` phải tuân thủ business contracts tương ứng.
 
 ### 4.2. Response Status
 
 | Status | Ý nghĩa |
 |---|---|
 | `SUCCESS` | Request được xử lý thành công |
-| `PARTIAL` | Hệ thống trả được kết quả hữu ích nhưng một phần workflow chưa hoàn tất |
-| `ERROR` | Request không thể được xử lý theo yêu cầu |
+| `PARTIAL` | Có kết quả hữu ích nhưng một phần workflow không hoàn tất |
+| `ERROR` | Request không thể được xử lý theo Error Model |
 
-Không tự thêm status mới ngoài ba giá trị trên.
+Ví dụ `PARTIAL`:
 
-### 4.3. PARTIAL Response
+Supplier Agent unavailable nhưng Inventory Agent vẫn trả được:
 
-Sử dụng `PARTIAL` khi một phần workflow thất bại nhưng hệ thống vẫn có thể trả kết quả hữu ích.
+- Availability.
+- Shortage.
+- Warning về Procurement chưa hoàn tất.
 
-Ví dụ:
+Không tự tạo thêm response status.
 
-Supplier Agent không phản hồi, nhưng Inventory Agent vẫn có thể trả:
+### 4.3. HTTP Status Mapping
 
-- Thông tin tồn kho.
-- Số lượng còn thiếu.
-- Warning về việc không thể hoàn tất Procurement.
+HTTP status phản ánh kết quả xử lý ở tầng HTTP; `status` trong Envelope phản ánh kết quả nghiệp vụ.
 
-Trong trường hợp này, không được loại bỏ các kết quả Inventory đã thu thập được chỉ vì một Agent bên ngoài không khả dụng.
+Mapping đề xuất:
 
-## 5. Idempotency
+| HTTP Status | Envelope Status | Ý nghĩa |
+|---|---|---|
+| `200 OK` | `SUCCESS` | Xử lý thành công |
+| `200 OK` | `PARTIAL` | Trả kết quả một phần |
+| `400 Bad Request` | `ERROR` | Request không hợp lệ |
+| `404 Not Found` | `ERROR` | Resource không tồn tại nếu API xác định được |
+| `409 Conflict` | `ERROR` | Xung đột state hoặc Idempotency |
+| `500 Internal Server Error` | `ERROR` | Lỗi nội bộ |
+| `503 Service Unavailable` | `ERROR` | Service tạm thời không khả dụng |
+| `504 Gateway Timeout` | `ERROR` | Timeout khi gọi dependency |
 
-### 5.1. Header
+Đây là mapping đề xuất ở tầng API; TV3 cần thống nhất với TV1 trước khi triển khai HTTP Client.
 
-Đối với các thao tác có side effect, Client truyền Idempotency Key qua HTTP header:
+Không dùng HTTP `200` để che giấu lỗi transport hoặc lỗi xử lý nội bộ.
+
+## 5. Payload Structure
+
+Payload phản hồi có thể chứa các nhóm dữ liệu:
+
+```json
+{
+  "availability": {},
+  "substitution": null,
+  "procurement_plan": null,
+  "reservation": null
+}
+```
+
+Ý nghĩa:
+
+| Field | Ý nghĩa |
+|---|---|
+| `availability` | Kết quả kiểm tra tồn kho |
+| `substitution` | Kết quả đề xuất sản phẩm thay thế |
+| `procurement_plan` | Kết quả lập kế hoạch thu mua |
+| `reservation` | Kết quả Reservation |
+
+Quy tắc:
+
+- Field không áp dụng có thể mang giá trị `null` theo Response Contract.
+- Không tự ý đổi tên field.
+- Không tạo Reservation chỉ vì có Substitution hoặc Procurement Plan.
+- Procurement Plan không đồng nghĩa với hàng đã nhập kho.
+- Không Partial Reservation.
+
+## 6. Error Response
+
+### 6.1. Error Envelope
+
+Ví dụ Procurement không khả thi theo Error Model đã chốt:
+
+```json
+{
+  "message_id": "msg-002",
+  "conversation_id": "conv-001",
+  "trace_id": "trace-001",
+  "reply_to": "msg-001",
+  "from": "inventory-agent",
+  "to": "client",
+  "type": "response",
+  "status": "ERROR",
+  "payload": {
+    "error": {
+      "error_code": "NO_FEASIBLE_PROCUREMENT",
+      "message": "No supplier satisfies the procurement constraints",
+      "details": {
+        "product_id": "PEN-BLUE-01",
+        "shortage": 12
+      }
+    },
+    "availability": {
+      "product_id": "PEN-BLUE-01",
+      "requested_quantity": 30,
+      "available": 18,
+      "shortage": 12
+    },
+    "substitution": null,
+    "procurement_plan": {
+      "feasible": false,
+      "selected_supplier": null,
+      "total_cost": null,
+      "reason": "NO_SUPPLIER_MEETS_DEADLINE"
+    },
+    "reservation": null
+  }
+}
+```
+
+Quy tắc:
+
+- `error.error_code` phải thuộc Error Model.
+- `error.message` mô tả lỗi.
+- `error.details` chứa thông tin bổ sung nếu có.
+- Giữ lại kết quả nghiệp vụ hữu ích khi có thể.
+- Không làm mất Availability và Shortage chỉ vì Procurement thất bại.
+
+### 6.2. Core Error Codes
+
+- `INVALID_REQUEST`
+- `PRODUCT_NOT_FOUND`
+- `RESERVATION_NOT_FOUND`
+- `INVALID_RESERVATION_STATE`
+- `RESERVATION_EXPIRED`
+- `IDEMPOTENCY_CONFLICT`
+- `TIMEOUT`
+- `AGENT_UNAVAILABLE`
+- `STALE_DATA`
+- `NO_FEASIBLE_PROCUREMENT`
+- `INTERNAL_ERROR`
+
+Không tự ý thêm hoặc đổi Error Code.
+
+`INSUFFICIENT_STOCK` không mặc định là system error. Việc xử lý phụ thuộc operation cụ thể theo Error Model và Business Flow.
+
+## 7. Timeout và Retry
+
+### 7.1. Timeout
+
+Client phải đặt timeout cho HTTP request.
+
+TV3 phải đặt timeout khi gọi External Agent hoặc dependency qua network.
+
+Không giữ request vô thời hạn khi dependency không phản hồi.
+
+Giá trị timeout cụ thể do TV1 và TV3 thống nhất theo môi trường demo và integration.
+
+### 7.2. Retry
+
+Retry chỉ áp dụng cho lỗi transient phù hợp.
+
+Không retry mù các lỗi:
+
+- `INVALID_REQUEST`
+- `PRODUCT_NOT_FOUND`
+- `INVALID_RESERVATION_STATE`
+- `IDEMPOTENCY_CONFLICT`
+
+Khi retry cùng side-effect operation:
+
+- Giữ nguyên `Idempotency-Key`.
+- Giữ nguyên `conversation_id`.
+- Giữ nguyên `trace_id`.
+- `message_id` tuân thủ Message Envelope Contract.
+
+TV3 chịu communication retry.
+
+TV4 chịu business deduplication và at-most-one side effect.
+
+## 8. Idempotency
+
+Các operation có side effect phải truyền:
 
 ```http
 Idempotency-Key: <unique-operation-key>
 ```
 
-### 5.2. Phạm vi áp dụng
+Các operation chỉ đọc không bắt buộc sử dụng Idempotency-Key.
 
-Áp dụng cho các thao tác:
+Quy tắc:
 
-- `reserve_stock`
-- `fulfill_reservation`
-- `cancel_reservation`
+- Cùng key, cùng payload: replay kết quả đã lưu.
+- Cùng key, khác payload: trả `IDEMPOTENCY_CONFLICT`.
+- Request retry phải giữ nguyên key.
+- Concurrent request cùng key không được tạo side effect trùng.
 
-Không bắt buộc đối với các thao tác chỉ đọc:
+Chi tiết thực hiện theo `idempotency.md`.
 
-- `search_product`
-- `check_availability`
+## 9. Health Check
 
-### 5.3. Retry Rules
-
-Khi retry cùng một business operation:
-
-- Giữ nguyên `Idempotency-Key`.
-- Tạo `message_id` mới cho lần gửi message mới.
-- Giữ nguyên `conversation_id` và `trace_id` trong cùng workflow.
-
-TV3 chịu trách nhiệm truyền lại Idempotency Key khi retry.
-
-TV4 chịu trách nhiệm deduplication, replay kết quả và bảo đảm không phát sinh side effect trùng lặp.
-
-Chi tiết xem `idempotency.md`.
-
-## 6. Trace Information
-
-Các trường phục vụ theo dõi Request:
-
-| Field | Mục đích |
-|---|---|
-| `message_id` | Theo dõi từng message |
-| `conversation_id` | Liên kết các message trong cùng workflow |
-| `trace_id` | Theo dõi luồng xử lý xuyên các module và Agent |
-| `reply_to` | Liên kết Response với Request tương ứng |
-
-Các trường trace phải được bảo toàn khi Request đi qua các module và Agent.
-
-TV3 chịu trách nhiệm truyền trace information trong quá trình giao tiếp.
-
-## 7. Health Check
-
-### 7.1. Request
+**Endpoint:**
 
 ```http
 GET /health
 ```
 
-### 7.2. Purpose
+Health endpoint phục vụ kiểm tra trạng thái Inventory Agent.
 
-Health endpoint được sử dụng để kiểm tra Inventory Agent có đang hoạt động và có thể phản hồi HTTP Request hay không.
+Health check:
 
-### 7.3. Response
+- Không tạo side effect.
+- Không thực hiện business operation.
+- Không trả thông tin bí mật.
+- Không thay thế Registry Heartbeat.
+- Không khẳng định mọi External Agent hoặc Broker đều đang hoạt động.
 
-Cấu trúc JSON response và các trạng thái health cụ thể chưa được quy định trong tài liệu phạm vi.
+Health response tối thiểu cần cho biết Inventory Agent có sẵn sàng tiếp nhận request hay không.
 
-**PENDING OWNER CONFIRMATION:** TV3 cần thống nhất response schema và ý nghĩa trạng thái health trước khi triển khai.
+Schema chi tiết của Health Response do TV3 xác nhận.
 
-## 8. Error Handling
+## 10. Broker Ingress Compatibility
 
-Khi xử lý Request thất bại, Response phải sử dụng:
+Broker Pull không gọi trực tiếp `POST /agent`.
 
-```json
-{
-  "status": "ERROR",
-  "payload": {
-    "error": {
-      "error_code": "INVALID_REQUEST",
-      "message": "Request validation failed",
-      "details": {}
-    }
-  }
-}
-```
+Luồng:
 
-`error_code` phải thuộc danh sách được định nghĩa trong `error-model.md`.
+1. Broker Worker nhận message qua `GET /receive`.
+2. Validate Broker Transport Message.
+3. Mapping message sang Shared Request Envelope.
+4. Chuyển vào Shared Request Dispatcher.
+5. Nhận business result.
+6. Tạo response message.
+7. Gửi response qua Broker.
+8. ACK message gốc theo Broker Integration Contract.
 
-Không tự định nghĩa error code riêng trong API Contract.
+Direct HTTP và Broker Pull phải sử dụng chung business processing.
 
-Trường hợp có kết quả nghiệp vụ hữu ích dù một phần workflow thất bại, cần xem xét `PARTIAL` thay vì loại bỏ toàn bộ kết quả.
+Không tạo endpoint `/broker-agent` hoặc business API riêng nếu chưa có yêu cầu được thống nhất.
 
-## 9. Timeout và Retry
+## 11. Ownership
 
-TV3 chịu trách nhiệm xử lý communication reliability ở tầng Agent API:
-
-- Timeout khi Agent không phản hồi đúng hạn.
-- Retry khi gặp lỗi giao tiếp có thể phục hồi.
-- Xử lý Agent không khả dụng.
-- Xử lý Response không hợp lệ.
-- Bảo toàn trace information.
-- Giữ nguyên Idempotency Key khi retry side-effect operation.
-
-Quy tắc retry hiện tại:
-
-- Chỉ retry lỗi tạm thời như `TIMEOUT` và `AGENT_UNAVAILABLE`.
-- Tối đa 3 lần retry.
-- Sử dụng Exponential Backoff.
-- Không retry lỗi nghiệp vụ hoặc Request không hợp lệ.
-
-Thời gian timeout cụ thể cần được TV1 và TV3 thống nhất trước khi triển khai.
-
-## 10. Responsibility
-
-| Thành viên | Trách nhiệm |
+| Nội dung | Owner |
 |---|---|
-| TV1 | Gửi HTTP Request, xử lý Response, hiển thị lỗi và timeout |
-| TV3 | Triển khai `/agent`, `/health`, request/response handling, timeout, retry và trace propagation |
-| TV2 | Định nghĩa và xử lý dữ liệu nghiệp vụ thuộc AI/NLU và Procurement |
-| TV4 | Xử lý Inventory, Reservation, transaction và idempotency persistence |
+| HTTP API | TV3 |
+| API Request/Response Contract | TV1 + TV3 |
+| Client HTTP integration | TV1 |
+| Message Envelope validation | TV3 |
+| HTTP Status Mapping | TV1 + TV3 |
+| Error Model | TV3 phối hợp nhóm |
+| Business Payload | TV2 / TV4 theo module |
+| Timeout / Network Retry | TV3 |
+| Idempotency persistence | TV4 |
+| Reservation correctness | TV4 |
+| API Load Generator | TV1 |
 
-Các module chỉ giao tiếp thông qua interface đã thống nhất. Không truy cập trực tiếp database nội bộ của Agent khác.
+## 12. Pending Owner Confirmation
 
-## 11. Pending Owner Confirmation
+1. HTTP status mapping cuối cùng giữa TV1 và TV3.
+2. Client timeout và dependency timeout cụ thể.
+3. Schema chi tiết của Health Response.
+4. Requiredness của `Idempotency-Key` cho từng side-effect endpoint/capability.
+5. Cách biểu diễn `timestamp` và `reply_to` theo Message Envelope Contract.
+6. Quy tắc xử lý khi Client timeout nhưng server đã hoàn thành side effect.
 
-Các nội dung sau chưa được tài liệu nguồn quy định đủ chi tiết:
-
-1. HTTP status code mapping cho từng loại Response (`SUCCESS`, `PARTIAL`, `ERROR`).
-2. Timeout duration cụ thể giữa Client và Inventory Agent.
-3. JSON response schema của `GET /health`.
-4. Quy tắc validation cho `Content-Type` và malformed JSON.
-5. Cơ chế authentication của business endpoint theo Identity Infra.
-
-Không tự đặt giá trị hoặc cơ chế triển khai trước khi Owner và nhóm hạ tầng liên quan xác nhận.
+Các điểm Pending không được tự ý biến thành implementation requirement khi Owner chưa xác nhận.

@@ -1,113 +1,153 @@
-
-# Reservation Contract
+# RESERVATION CONTRACT
 
 ## 1. Mục đích
 
-Tài liệu này định nghĩa contract chung cho chức năng Reservation trong Inventory & Procurement Planning Agent.
+Tài liệu quy định nghiệp vụ và trạng thái của Reservation trong Inventory & Procurement Planning Agent.
 
-Các nội dung được chuẩn hóa:
+Contract xác định:
 
 - Điều kiện tạo Reservation.
 - Reservation State Machine.
-- Quy tắc chuyển trạng thái.
-- Ảnh hưởng của Reservation đến Inventory.
-- TTL và cơ chế xử lý Reservation hết hạn.
-- Transaction và Idempotency liên quan đến Reservation.
-- Phân định trách nhiệm giữa các thành viên.
+- Inventory Effects.
+- TTL và Expiration.
+- Transition Rules.
+- Transaction và Concurrency Requirements.
+- Idempotency và Retry.
+- Ownership giữa các thành viên.
 
-TV4 là Owner duy nhất chịu trách nhiệm triển khai Reservation State Machine và bảo đảm tính đúng đắn của dữ liệu.
+TV4 là Owner duy nhất của Reservation State Machine implementation sau khi cả nhóm thống nhất contract.
 
-## 2. Điều kiện tạo Reservation
+## 2. Reservation Rules
 
-Reservation chỉ được tạo khi thỏa mãn tất cả điều kiện:
+### 2.1. Điều kiện tạo Reservation
 
-1. Người dùng yêu cầu Reservation thông qua `require_reservation = true`.
-2. Product đã được xác định hợp lệ.
-3. Availability được kiểm tra tại thời điểm thực hiện thao tác.
-4. Số lượng khả dụng đủ đáp ứng toàn bộ `quantity` được yêu cầu.
+Reservation chỉ được tạo khi:
 
-Công thức:
+- Request có `require_reservation = true`.
+- Product đã được resolve hợp lệ.
+- Availability được kiểm tra.
+- Có đủ toàn bộ số lượng yêu cầu.
+
+Nếu không đủ hàng:
+
+- Không tạo Reservation.
+- Không hỗ trợ Partial Reservation.
+- Không tự giữ một phần số lượng khả dụng.
+
+Ví dụ:
+
+```text
+requested_quantity = 30
+available = 18
+shortage = 12
+```
+
+Kết quả:
+
+```json
+{
+  "available": 18,
+  "shortage": 12,
+  "reservation": null
+}
+```
+
+### 2.2. Availability
+
+Các giá trị:
 
 ```text
 available = on_hand - reserved
 ```
 
-Điều kiện tạo Reservation:
+Invariant:
 
 ```text
-available >= requested_quantity
+0 <= reserved <= on_hand
+available >= 0
 ```
 
-Nếu đủ hàng:
+Check Availability chỉ đọc dữ liệu, không tạo Reservation và không làm thay đổi Inventory.
 
-- Tạo Reservation với trạng thái ban đầu `HELD`.
-- Tăng `reserved` tương ứng với quantity được giữ.
+### 2.3. Substitution và Procurement
 
-Nếu không đủ hàng:
-
-- Không tạo Reservation.
-- Không thực hiện Partial Reservation.
-- Trả thông tin `available` và `shortage`.
-- Có thể trả `INSUFFICIENT_STOCK` nếu operation yêu cầu phải Reservation đủ số lượng.
+- Product Substitution chỉ đề xuất sản phẩm thay thế.
+- Người dùng phải xác nhận sản phẩm thay thế.
+- Procurement Plan không có nghĩa hàng đã được nhập kho.
+- Không tự động tạo Reservation sau Substitution hoặc Procurement.
+- Nếu người dùng muốn Reservation sau đó, phải gửi request riêng.
+- TV4 phải kiểm tra lại Availability trước khi tạo Reservation.
 
 ## 3. Reservation State Machine
 
-Core chỉ sử dụng bốn trạng thái:
+### 3.1. Các State
 
-- `HELD`
-- `FULFILLED`
-- `CANCELLED`
-- `EXPIRED`
+Chỉ sử dụng bốn trạng thái:
 
-Các transition hợp lệ:
+| State | Ý nghĩa |
+|---|---|
+| `HELD` | Reservation đã được tạo, hàng được giữ |
+| `FULFILLED` | Reservation hoàn tất, hàng đã rời Inventory |
+| `CANCELLED` | Reservation bị hủy, hàng được giải phóng |
+| `EXPIRED` | Reservation hết TTL, hàng được giải phóng |
+
+### 3.2. State Transitions
 
 ```text
-                  fulfill
-       HELD --------------------> FULFILLED
-         |
-         | cancel
-         +----------------------> CANCELLED
-         |
-         | TTL expires
-         +----------------------> EXPIRED
+                 fulfill
+          ┌──────────────────┐
+          │                  ▼
+        HELD ───────────> FULFILLED
+          │
+          ├── cancel ───> CANCELLED
+          │
+          └── TTL ──────> EXPIRED
 ```
 
-### 3.1. HELD
+Chỉ cho phép:
 
-Ý nghĩa:
+```text
+HELD -> FULFILLED
+HELD -> CANCELLED
+HELD -> EXPIRED
+```
 
-Reservation đã được tạo thành công và số lượng tương ứng được giữ trong Inventory.
+Không cho phép:
 
-Inventory effect:
+```text
+FULFILLED -> CANCELLED
+EXPIRED -> FULFILLED
+CANCELLED -> FULFILLED
+```
+
+Không tự thêm state mới.
+
+## 4. Inventory Effects
+
+### 4.1. HELD
+
+Khi tạo Reservation thành công:
 
 ```text
 reserved += quantity
 ```
 
-Đây là trạng thái ban đầu khi tạo Reservation thành công.
+`on_hand` không thay đổi.
 
-### 3.2. FULFILLED
+### 4.2. FULFILLED
 
-Ý nghĩa:
-
-Reservation được hoàn tất và hàng được xuất khỏi tồn kho.
-
-Inventory effect:
+Khi Reservation được fulfill:
 
 ```text
 reserved -= quantity
 on_hand -= quantity
 ```
 
-Chỉ cho phép chuyển từ `HELD` sang `FULFILLED`.
+Hàng được giữ trước đó chính thức rời khỏi Inventory.
 
-### 3.3. CANCELLED
+### 4.3. CANCELLED
 
-Ý nghĩa:
-
-Reservation bị hủy và số lượng đã giữ được giải phóng.
-
-Inventory effect:
+Khi Reservation được cancel:
 
 ```text
 reserved -= quantity
@@ -115,15 +155,9 @@ reserved -= quantity
 
 `on_hand` không thay đổi.
 
-Chỉ cho phép chuyển từ `HELD` sang `CANCELLED`.
+### 4.4. EXPIRED
 
-### 3.4. EXPIRED
-
-Ý nghĩa:
-
-Reservation hết thời hạn giữ hàng và số lượng đã giữ được giải phóng.
-
-Inventory effect:
+Khi Reservation hết TTL:
 
 ```text
 reserved -= quantity
@@ -131,49 +165,76 @@ reserved -= quantity
 
 `on_hand` không thay đổi.
 
-Chỉ cho phép chuyển từ `HELD` sang `EXPIRED`.
+### 4.5. Invariant
 
-## 4. Transition Rules
+Sau mọi operation:
 
-Các transition được phép:
+```text
+0 <= reserved <= on_hand
+available = on_hand - reserved
+```
 
-| Trạng thái hiện tại | Thao tác | Trạng thái mới |
-|---|---|---|
-| `HELD` | Fulfill | `FULFILLED` |
-| `HELD` | Cancel | `CANCELLED` |
-| `HELD` | TTL expires | `EXPIRED` |
+Không được:
 
-Các transition không được phép:
+- Release cùng Reservation hai lần.
+- Fulfill cùng Reservation hai lần.
+- Trừ `on_hand` hai lần.
+- Giải phóng hàng của Reservation đã ở trạng thái terminal.
 
-| Trạng thái hiện tại | Thao tác | Kết quả |
-|---|---|---|
-| `FULFILLED` | Cancel | Không cho phép |
-| `FULFILLED` | Fulfill lần nữa | Không thực hiện side effect lần nữa |
-| `CANCELLED` | Fulfill | Không cho phép |
-| `CANCELLED` | Cancel lần nữa | Không thực hiện side effect lần nữa |
-| `EXPIRED` | Fulfill | Không cho phép |
-| `EXPIRED` | Cancel lần nữa | Không thực hiện side effect lần nữa |
+## 5. Reservation Data
 
-Quy tắc bắt buộc:
+Reservation Response mẫu:
 
-- Chỉ Reservation ở trạng thái `HELD` mới được chuyển sang trạng thái kết thúc.
-- Không được release hoặc fulfill cùng một Reservation nhiều lần.
-- Không được thay đổi Inventory nhiều lần do Request trùng hoặc retry.
-- Không tự thêm trạng thái mới nếu chưa có sự thống nhất của cả nhóm.
+```json
+{
+  "reservation_id": "res-001",
+  "product": {
+    "product_id": "PEN-BLUE-01",
+    "product_name": "Bút bi xanh loại A"
+  },
+  "quantity": 30,
+  "status": "HELD",
+  "timestamps": {
+    "created_at": "2026-12-02T09:00:00Z",
+    "expires_at": "2026-12-02T09:15:00Z",
+    "updated_at": "2026-12-02T09:00:00Z",
+    "status_changed_at": "2026-12-02T09:00:00Z"
+  },
+  "inventory_snapshot": {
+    "on_hand": 50,
+    "reserved": 30,
+    "available": 20
+  }
+}
+```
 
-## 5. Reservation TTL
+Các field:
 
-### 5.1. Giá trị TTL
+| Field | Ý nghĩa |
+|---|---|
+| `reservation_id` | Định danh Reservation |
+| `product` | Thông tin Product |
+| `quantity` | Số lượng được giữ |
+| `status` | Reservation State |
+| `created_at` | Thời điểm tạo |
+| `expires_at` | Thời điểm hết hạn |
+| `updated_at` | Thời điểm cập nhật gần nhất |
+| `status_changed_at` | Thời điểm State thay đổi gần nhất |
+| `inventory_snapshot` | Snapshot Inventory tại thời điểm trả response |
 
-Thời hạn giữ hàng mặc định cho prototype:
+`inventory_snapshot` chỉ là snapshot tại thời điểm trả response, không phải cam kết Inventory sẽ giữ nguyên sau đó.
+
+## 6. TTL
+
+### 6.1. TTL Configuration
+
+Prototype đề xuất:
 
 ```text
 reservation_ttl = 15 minutes
 ```
 
-TTL có thể được cấu hình.
-
-### 5.2. Thời điểm hết hạn
+TTL có thể cấu hình.
 
 Khi tạo Reservation:
 
@@ -181,132 +242,78 @@ Khi tạo Reservation:
 expires_at = created_at + reservation_ttl
 ```
 
-Các trường thời gian sử dụng định dạng ISO-8601.
+### 6.2. Timestamp
 
-Ưu tiên lưu thời gian theo UTC trong Database.
+- Sử dụng ISO-8601.
+- Ưu tiên lưu thời gian UTC trong Database.
+- Khi so sánh thời gian, sử dụng cùng chuẩn timezone.
+- `expires_at` được xác định khi tạo Reservation.
 
-### 5.3. Quy tắc hết hạn
+Không tự gia hạn TTL nếu chưa có operation được thống nhất.
 
-Reservation được xem là hết hạn khi:
+## 7. Expiration Strategy
+
+Core sử dụng hai cơ chế.
+
+### 7.1. Lazy Expiration
+
+Khi đọc hoặc fulfill Reservation:
 
 ```text
 expires_at <= now
 ```
 
-Khi Reservation hết hạn, hệ thống phải chuyển:
+Nếu Reservation vẫn là `HELD`:
+
+1. Chuyển state sang `EXPIRED`.
+2. Giảm `reserved` tương ứng.
+3. Cập nhật timestamp.
+4. Commit cùng một transaction.
+5. Trả kết quả theo Reservation state hiện tại.
+
+Không được fulfill Reservation đã hết hạn.
+
+### 7.2. Startup Sweep
+
+Khi service restart:
+
+1. Tìm Reservation đang `HELD`.
+2. Kiểm tra `expires_at <= now`.
+3. Chuyển Reservation hết hạn sang `EXPIRED`.
+4. Giải phóng `reserved`.
+5. Lưu thay đổi trong Database.
+
+Reservation và Inventory phải được cập nhật atomic.
+
+Background scheduler là optional, không bắt buộc cho prototype.
+
+## 8. Transaction và Concurrency
+
+### 8.1. Create Reservation
+
+Việc tạo Reservation phải nằm trong một local Database Transaction:
 
 ```text
-HELD -> EXPIRED
+BEGIN TRANSACTION
+
+1. Claim/check Idempotency-Key
+2. Check request_hash
+3. Conditional UPDATE Inventory
+4. INSERT Reservation = HELD
+5. Save ProcessedRequest + stored_response
+
+COMMIT
 ```
 
-Đồng thời giải phóng số lượng đã giữ:
-
-```text
-reserved -= quantity
-```
-
-Việc chuyển trạng thái và cập nhật Inventory phải bảo đảm tính nhất quán.
-
-## 6. Expiration Strategy
-
-Core sử dụng hai cơ chế:
-
-### 6.1. Lazy Expiration
-
-Khi đọc hoặc thực hiện Fulfill Reservation:
-
-1. Kiểm tra trạng thái hiện tại.
-2. Kiểm tra `expires_at`.
-3. Nếu `expires_at <= now` và Reservation vẫn là `HELD`, chuyển sang `EXPIRED`.
-4. Giải phóng số lượng đã giữ.
-5. Trả trạng thái mới nhất.
-
-Không được Fulfill một Reservation đã hết hạn chỉ vì trạng thái trong Database chưa được cập nhật kịp thời.
-
-### 6.2. Startup Sweep
-
-Khi Inventory Agent khởi động lại:
-
-1. Tìm các Reservation có trạng thái `HELD`.
-2. Kiểm tra các Reservation đã hết hạn.
-3. Chuyển các Reservation hết hạn sang `EXPIRED`.
-4. Giải phóng số lượng tương ứng trong Inventory.
-
-Mục tiêu là bảo đảm Reservation hết hạn vẫn được xử lý sau khi service restart.
-
-### 6.3. Background Scheduler
-
-Background scheduler có thể được sử dụng nhưng không phải yêu cầu bắt buộc của Core.
-
-Không phụ thuộc hoàn toàn vào scheduler để bảo đảm Reservation hết hạn được xử lý chính xác.
-
-## 7. Reservation Data Contract
-
-Các thông tin nghiệp vụ tối thiểu cần được quản lý:
-
-| Field | Ý nghĩa |
-|---|---|
-| `reservation_id` | Định danh Reservation |
-| `product_id` | Sản phẩm được giữ |
-| `quantity` | Số lượng được giữ |
-| `status` | Trạng thái hiện tại |
-| `created_at` | Thời điểm tạo |
-| `expires_at` | Thời điểm hết hạn |
-| `updated_at` | Thời điểm cập nhật gần nhất |
-
-Các field trên mô tả dữ liệu nghiệp vụ ở mức contract, không bắt buộc TV4 phải sử dụng đúng tên cột hoặc cấu trúc bảng tương ứng.
-
-TV4 chịu trách nhiệm thiết kế Database schema, kiểu dữ liệu, index, constraint và migration.
-
-## 8. Transaction và Concurrency Requirements
-
-### 8.1. Inventory Invariant
-
-Hệ thống phải duy trì invariant:
-
-```text
-0 <= reserved <= on_hand
-```
-
-Không được xảy ra Overbooking.
-
-### 8.2. Atomic Reservation
-
-Thao tác tạo Reservation phải bảo đảm các bước sau nằm trong cùng một local Database transaction:
-
-```text
-Claim / Check Idempotency Key
-            |
-            v
-Compare Request Hash
-            |
-            v
-Conditional Inventory Update
-            |
-            v
-Insert Reservation (HELD)
-            |
-            v
-Save ProcessedRequest
-and Stable Response
-            |
-            v
-          COMMIT
-```
-
-Nếu một bước thất bại:
+Nếu có lỗi:
 
 ```text
 ROLLBACK
 ```
 
-Không được để xảy ra tình trạng Inventory đã tăng `reserved` nhưng Reservation không được tạo thành công.
+### 8.2. Conditional Atomic Update
 
-### 8.3. Conditional Atomic Update
-
-Có thể sử dụng conditional atomic update để tránh hai Request đồng thời cùng giữ vượt quá lượng hàng khả dụng.
-
-Ví dụ logic:
+Ví dụ:
 
 ```sql
 UPDATE Inventory
@@ -315,115 +322,127 @@ WHERE product_id = :product_id
   AND on_hand - reserved >= :quantity;
 ```
 
-- Nếu một row được cập nhật: điều kiện giữ hàng đã được đáp ứng.
-- Nếu không có row được cập nhật: cần xác định nguyên nhân là Product không tồn tại hay không đủ Availability.
+Kiểm tra số dòng bị ảnh hưởng:
 
-Đây là ví dụ về yêu cầu correctness, không bắt buộc TV4 sử dụng nguyên văn câu SQL này.
+- `1`: cập nhật thành công.
+- `0`: không thỏa điều kiện; cần phân biệt Product không tồn tại và không đủ hàng.
 
-### 8.4. Transaction Boundary
+### 8.3. State Transition Atomicity
 
-Không giữ Database transaction mở trong khi:
+FULFILL, CANCEL và EXPIRE phải thực hiện trong transaction.
 
-- Gọi LLM.
-- Gọi Supplier Agent.
-- Gọi External Agent.
-- Chờ network response.
+Điều kiện transition:
 
-Các thao tác giao tiếp bên ngoài phải nằm ngoài transaction cập nhật Inventory/Reservation.
+```text
+current_status = HELD
+```
+
+Cập nhật Reservation và Inventory phải atomic.
+
+Nếu nhiều operation cùng tranh một Reservation:
+
+- Chỉ một transition được phép thắng.
+- Các transition còn lại không được thực hiện Inventory Effects lần nữa.
+
+Không sử dụng Distributed Lock vì ngoài phạm vi core.
 
 ## 9. Idempotency
 
-Các thao tác có side effect liên quan đến Reservation:
+Các operation:
 
 - `reserve_stock`
 - `fulfill_reservation`
 - `cancel_reservation`
 
-Quy tắc:
+Phải tuân thủ Idempotency Contract.
 
 | Trường hợp | Kết quả |
 |---|---|
-| Same Key + Same Payload | Replay kết quả đã lưu |
-| Same Key + Different Payload | `IDEMPOTENCY_CONFLICT` |
-| Concurrent Request với cùng Key | Tối đa một business side effect |
-| Retry sau khi mất Response | Không thực hiện side effect lần thứ hai |
+| New key | Thực hiện operation |
+| Same key + same payload | Replay stored response |
+| Same key + different payload | `IDEMPOTENCY_CONFLICT` |
+| Concurrent same key | Tối đa một side effect |
 
-TV3 chịu trách nhiệm giữ nguyên Idempotency Key khi retry.
+Đối với retry:
 
-TV4 chịu trách nhiệm lưu trữ và kiểm tra Idempotency Key, Request Hash và Stored Response.
+- Giữ nguyên `Idempotency-Key`.
+- Không thực hiện lại Inventory Effects.
+- Không tạo Reservation thứ hai.
+- Không fulfill hoặc release hai lần.
 
-Chi tiết xem `idempotency.md`.
+TV4 chịu persistence và business deduplication.
 
-## 10. Restart và Persistence
+TV3 chịu communication retry và truyền key.
 
-Sau khi Inventory Agent restart:
+## 10. Error Handling
 
-- Reservation đã tạo phải còn tồn tại.
-- ProcessedRequest phải còn tồn tại.
-- Reservation `HELD` đã hết hạn phải được xử lý.
-- Inventory invariant phải tiếp tục được bảo đảm.
-
-Không được chỉ lưu Reservation hoặc Idempotency state trong RAM nếu cần bảo đảm các yêu cầu persistence trên.
-
-## 11. Reservation Response Example
-
-Ví dụ Response khi tạo Reservation thành công:
-
-```json
-{
-  "reservation": {
-    "reservation_id": "res-001",
-    "product": {
-      "product_id": "PHY-LAB-01",
-      "product_name": "Tài liệu Vật lý nâng cao"
-    },
-    "quantity": 30,
-    "status": "HELD",
-    "timestamps": {
-      "created_at": "2026-12-02T09:00:00Z",
-      "expires_at": "2026-12-02T09:15:00Z",
-      "updated_at": "2026-12-02T09:00:00Z",
-      "status_changed_at": "2026-12-02T09:00:00Z"
-    },
-    "inventory_snapshot": {
-      "on_hand": 50,
-      "reserved": 30,
-      "available": 20
-    }
-  }
-}
-```
-
-Quy tắc:
-
-- `status` phải phản ánh trạng thái hiện tại của Reservation.
-- `expires_at` được tính từ `created_at` và TTL.
-- `inventory_snapshot` là thông tin Inventory tại thời điểm tạo Response, không phải cam kết rằng Availability sẽ không thay đổi sau đó.
-- Các timestamp phải sử dụng ISO-8601.
-
-Đây là Response schema đề xuất ở mức contract để các module cùng tích hợp; TV4 cần xác nhận trước khi implementation.
-
-## 12. Module Ownership
-
-| Thành viên | Trách nhiệm |
+| Tình huống | Kết quả |
 |---|---|
-| TV1 | Hiển thị Reservation status đúng contract |
-| TV2 | Sử dụng Reservation information nếu business logic cần |
-| TV3 | Truyền Reservation command qua Agent protocol và xử lý retry |
-| TV4 | Triển khai State Machine, Database transaction, Inventory update, Idempotency persistence và correctness test |
+| Product không tồn tại | `PRODUCT_NOT_FOUND` |
+| Không đủ hàng khi cần Reservation toàn bộ | `INSUFFICIENT_STOCK` |
+| Reservation không tồn tại | `RESERVATION_NOT_FOUND` |
+| State không cho phép operation | `INVALID_RESERVATION_STATE` |
+| Reservation đã hết hạn | `RESERVATION_EXPIRED` |
+| Same key, different payload | `IDEMPOTENCY_CONFLICT` |
 
-TV4 là Owner duy nhất của Reservation State Machine implementation.
+Không Partial Reservation.
 
-Không thành viên nào khác tự ý thay đổi state hoặc Inventory effects.
+Không tự chuyển Reservation đã `EXPIRED` trở lại `HELD`.
+
+## 11. Ownership
+
+| Thành phần | Owner |
+|---|---|
+| Reservation State Machine | TV4 |
+| Reservation Database | TV4 |
+| Inventory Effects | TV4 |
+| TTL và Expiration | TV4 |
+| Startup Sweep | TV4 |
+| Transaction | TV4 |
+| Concurrency Correctness | TV4 |
+| Idempotency Persistence | TV4 |
+| Reservation API/Protocol | TV3 |
+| Communication Retry | TV3 |
+| Reservation UI | TV1 |
+| Business Request Semantics | TV2 phối hợp TV4 |
+
+TV3 không tự cập nhật Inventory Database.
+
+TV1 không tự quyết định Reservation State Transition.
+
+TV2 không tự tạo Reservation ngoài contract.
+
+## 12. Required Tests
+
+| Test Case | Expected Result |
+|---|---|
+| Create Reservation đủ hàng | HELD, reserved tăng đúng |
+| Create Reservation thiếu hàng | Không tạo Reservation |
+| Partial Reservation request | Không hỗ trợ |
+| Fulfill HELD | FULFILLED, reserved giảm, on_hand giảm |
+| Cancel HELD | CANCELLED, reserved giảm |
+| Expire HELD | EXPIRED, reserved giảm |
+| Fulfill CANCELLED | Không cho phép |
+| Fulfill EXPIRED | Không cho phép |
+| Cancel FULFILLED | Không cho phép |
+| Lazy expiration | Hết TTL thì chuyển EXPIRED |
+| Startup sweep | Xử lý HELD đã hết hạn |
+| Concurrent reservation | Không overbooking |
+| Concurrent FULFILL/CANCEL/EXPIRE | Chỉ một transition thắng |
+| Retry FULFILL | Không trừ on_hand hai lần |
+| Retry CANCEL | Không release reserved hai lần |
+| Restart persistence | Reservation vẫn tồn tại |
+
+TV4 chịu trách nhiệm chính cho các test này.
+
+TV1 hỗ trợ tạo tải qua Agent API.
 
 ## 13. Pending Owner Confirmation
 
-Các nội dung sau cần TV4 và các Owner liên quan xác nhận:
+1. TTL 15 phút có được cả nhóm xác nhận là giá trị mặc định cuối cùng không.
+2. Tên và kiểu dữ liệu chính xác của các timestamp trong Database.
+3. Response khi Reservation vừa được phát hiện hết hạn trong Lazy Expiration.
+4. Cách xử lý hai transaction đồng thời thực hiện FULFILL và CANCEL.
+5. Cách xử lý Reservation hết hạn trong khoảng thời gian service đang shutdown.
 
-1. Response schema chi tiết tại mục 11.
-2. Tên capability thống nhất giữa `release_reservation` trong Agent Card và `cancel_reservation` trong Idempotency Contract.
-3. Chính sách xử lý Request Fulfill đến đúng thời điểm `expires_at`.
-4. Cấu trúc Database thực tế và cách lưu các timestamp.
-5. Quy tắc trả Error Response khi Reservation đã ở trạng thái kết thúc.
-
-Không tự ý thay đổi Reservation State Machine hoặc Inventory effects trước khi có xác nhận của TV4 và các Owner liên quan.
+Không tự thêm Reservation State hoặc thay đổi Inventory Effects khi chưa có sự đồng ý của các Owner.
