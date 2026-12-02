@@ -1,23 +1,44 @@
-# Thay các GitHub username sau khi nhóm xác nhận tài khoản.
-# TV1 – Frontend, Client & Test Support
-# src/client/       @github-username-tv1
+# ==========================================
+# MODULE OWNERS
+# ==========================================
 
-# TV2 – AI, Procurement, Dataset & Knowledge
-# src/ai/           @github-username-tv2
-# src/procurement/  @github-username-tv2
-# src/knowledge/    @github-username-tv2
-# data/             @github-username-tv2
+# TV1 - Frontend, Client & Test Support
+/src/client/                  @nghiahust27
 
-# TV3 – Agent Core & Distributed Integration
-# src/api/          @github-username-tv3
-# src/distributed/  @github-username-tv3
+# TV2 - AI, Procurement, Dataset & Knowledge
+/src/ai/                       @th-duongiuong
+/src/procurement/              @th-duongiuong
+/src/knowledge/                @th-duongiuong
+/data/                         @th-duongiuong
 
-# TV4 – Inventory, Reservation & Concurrency
-# src/inventory/    @github-username-tv4
-# src/reservation/  @github-username-tv4
+# TV3 - Agent Core & Distributed Integration
+/src/api/                      @hoanghay2007-spec
+/src/distributed/              @hoanghay2007-spec
 
-# Shared contracts and architecture require agreement
-# from all relevant module owners before merging.
-# docs/contracts/
-# docs/architecture/
-# docs/decisions/
+# TV4 - Inventory, Reservation & Concurrency
+/src/inventory/                @CaCanCu
+/src/reservation/              @CaCanCu
+
+# ==========================================
+# SHARED DOCUMENTATION
+# ==========================================
+
+# Các thay đổi về contract cần sự thống nhất
+# của những Owner có liên quan.
+/docs/contracts/               @nghiahust27 @th-duongiuong @hoanghay2007-spec @CaCanCu
+
+# Kiến trúc và quyết định kỹ thuật chung
+/docs/architecture/            @nghiahust27 @th-duongiuong @hoanghay2007-spec @CaCanCu
+/docs/decisions/               @nghiahust27 @th-duongiuong @hoanghay2007-spec @CaCanCu
+
+# ==========================================
+# REPOSITORY GOVERNANCE
+# ==========================================
+
+# TV3 - Repository Owner
+/.github/                      @hoanghay2007-spec
+/README.md                     @hoanghay2007-spec
+/CONTRIBUTING.md               @hoanghay2007-spec
+/SECURITY.md                   @hoanghay2007-spec
+/CHANGELOG.md                  @hoanghay2007-spec
+/CODEOWNERS                    @hoanghay2007-spec
