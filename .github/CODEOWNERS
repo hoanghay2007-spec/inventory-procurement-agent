@@ -1,0 +1,23 @@
+# Thay các GitHub username sau khi nhóm xác nhận tài khoản.
+# TV1 – Frontend, Client & Test Support
+# src/client/       @github-username-tv1
+
+# TV2 – AI, Procurement, Dataset & Knowledge
+# src/ai/           @github-username-tv2
+# src/procurement/  @github-username-tv2
+# src/knowledge/    @github-username-tv2
+# data/             @github-username-tv2
+
+# TV3 – Agent Core & Distributed Integration
+# src/api/          @github-username-tv3
+# src/distributed/  @github-username-tv3
+
+# TV4 – Inventory, Reservation & Concurrency
+# src/inventory/    @github-username-tv4
+# src/reservation/  @github-username-tv4
+
+# Shared contracts and architecture require agreement
+# from all relevant module owners before merging.
+# docs/contracts/
+# docs/architecture/
+# docs/decisions/
