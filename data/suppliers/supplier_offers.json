@@ -1,0 +1,392 @@
+{
+  "version": "1.0",
+  "description": "Supplier dataset cho Mock Supplier Agent (synthetic, chỉ dùng development). Owner: Dương.",
+  "how_to_use": [
+    "Mock Supplier sinh offer theo contract supplier-offer.md: timestamp = now - age_seconds.",
+    "age_seconds và test_note chỉ có trong dataset, KHÔNG gửi ra ngoài trong SupplierOffer.",
+    "Offer stale khi age_seconds >= ttl_seconds.",
+    "source_agent của mọi offer = agent_id của Mock Supplier (vd. mock-supplier-agent)."
+  ],
+  "suppliers": [
+    {
+      "supplier_id": "supplier-A",
+      "name": "Công ty Học liệu An Phát (giả lập)"
+    },
+    {
+      "supplier_id": "supplier-B",
+      "name": "Nhà phân phối Sách Bình Minh (giả lập)"
+    },
+    {
+      "supplier_id": "supplier-C",
+      "name": "Văn phòng phẩm Cát Tường (giả lập)"
+    },
+    {
+      "supplier_id": "supplier-D",
+      "name": "Kho sỉ Đông Đô (giả lập)"
+    },
+    {
+      "supplier_id": "supplier-E",
+      "name": "Thiết bị học tập Hải Âu (giả lập)"
+    }
+  ],
+  "offer_templates": [
+    {
+      "offer_id": "offer-PHY-LAB-01-A",
+      "supplier_id": "supplier-A",
+      "product_id": "PHY-LAB-01",
+      "unit_price": 65000,
+      "currency": "VND",
+      "available_stock": 50,
+      "lead_time_days": 2,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": "Hợp lệ -> được chọn (780.000đ cho 12 cuốn)"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-01-B",
+      "supplier_id": "supplier-B",
+      "product_id": "PHY-LAB-01",
+      "unit_price": 60000,
+      "currency": "VND",
+      "available_stock": 10,
+      "lead_time_days": 1,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": "INSUFFICIENT_STOCK (10 < 12)"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-01-C",
+      "supplier_id": "supplier-C",
+      "product_id": "PHY-LAB-01",
+      "unit_price": 58000,
+      "currency": "VND",
+      "available_stock": 100,
+      "lead_time_days": 7,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": "MISSES_DEADLINE (7 ngày > 3 ngày)"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-01-D",
+      "supplier_id": "supplier-D",
+      "product_id": "PHY-LAB-01",
+      "unit_price": 62000,
+      "currency": "VND",
+      "available_stock": 40,
+      "lead_time_days": 1,
+      "ttl_seconds": 86400,
+      "age_seconds": 172800,
+      "version": "v1",
+      "reliability": null,
+      "test_note": "STALE_OFFER (offer 2 ngày tuổi, TTL 1 ngày) - rẻ hơn A nhưng phải bị loại"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-01-E",
+      "supplier_id": "supplier-E",
+      "product_id": "PHY-LAB-01",
+      "unit_price": 90000,
+      "currency": "VND",
+      "available_stock": 30,
+      "lead_time_days": 1,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": "OVER_BUDGET (12 x 90.000 = 1.080.000 > 1.000.000)"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-02-A",
+      "supplier_id": "supplier-A",
+      "product_id": "PHY-LAB-02",
+      "unit_price": 65000,
+      "currency": "VND",
+      "available_stock": 50,
+      "lead_time_days": 3,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": 0.9,
+      "test_note": "Hòa giá, lead time dài hơn -> thua"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-02-B",
+      "supplier_id": "supplier-B",
+      "product_id": "PHY-LAB-02",
+      "unit_price": 65000,
+      "currency": "VND",
+      "available_stock": 50,
+      "lead_time_days": 2,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": 0.8,
+      "test_note": "Hòa giá + hòa lead time với C, reliability thấp hơn -> thua"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-02-C",
+      "supplier_id": "supplier-C",
+      "product_id": "PHY-LAB-02",
+      "unit_price": 65000,
+      "currency": "VND",
+      "available_stock": 50,
+      "lead_time_days": 2,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": 0.95,
+      "test_note": "Hòa giá + lead time, reliability cao nhất -> được chọn"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-03-A",
+      "supplier_id": "supplier-A",
+      "product_id": "PHY-LAB-03",
+      "unit_price": 64000,
+      "currency": "VND",
+      "available_stock": 80,
+      "lead_time_days": 2,
+      "ttl_seconds": 3600,
+      "age_seconds": 7200,
+      "version": "v1",
+      "reliability": null,
+      "test_note": "STALE_OFFER"
+    },
+    {
+      "offer_id": "offer-PHY-LAB-03-B",
+      "supplier_id": "supplier-B",
+      "product_id": "PHY-LAB-03",
+      "unit_price": 66000,
+      "currency": "VND",
+      "available_stock": 80,
+      "lead_time_days": 2,
+      "ttl_seconds": 3600,
+      "age_seconds": 10800,
+      "version": "v1",
+      "reliability": null,
+      "test_note": "STALE_OFFER"
+    },
+    {
+      "offer_id": "offer-CALC-570VN-E",
+      "supplier_id": "supplier-E",
+      "product_id": "CALC-570VN",
+      "unit_price": 480000,
+      "currency": "VND",
+      "available_stock": 20,
+      "lead_time_days": 2,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": 0.9,
+      "test_note": ""
+    },
+    {
+      "offer_id": "offer-CALC-570VN-C",
+      "supplier_id": "supplier-C",
+      "product_id": "CALC-570VN",
+      "unit_price": 495000,
+      "currency": "VND",
+      "available_stock": 15,
+      "lead_time_days": 1,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": ""
+    },
+    {
+      "offer_id": "offer-TXT-MATH-01-B",
+      "supplier_id": "supplier-B",
+      "product_id": "TXT-MATH-01",
+      "unit_price": 55000,
+      "currency": "VND",
+      "available_stock": 30,
+      "lead_time_days": 4,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": ""
+    },
+    {
+      "offer_id": "offer-TXT-MATH-01-A",
+      "supplier_id": "supplier-A",
+      "product_id": "TXT-MATH-01",
+      "unit_price": 57000,
+      "currency": "VND",
+      "available_stock": 25,
+      "lead_time_days": 3,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": ""
+    },
+    {
+      "offer_id": "offer-USB-32-A-C",
+      "supplier_id": "supplier-C",
+      "product_id": "USB-32-A",
+      "unit_price": 95000,
+      "currency": "VND",
+      "available_stock": 50,
+      "lead_time_days": 1,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": ""
+    },
+    {
+      "offer_id": "offer-USB-32-A-E",
+      "supplier_id": "supplier-E",
+      "product_id": "USB-32-A",
+      "unit_price": 92000,
+      "currency": "VND",
+      "available_stock": 5,
+      "lead_time_days": 1,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": "INSUFFICIENT_STOCK khi shortage > 5"
+    },
+    {
+      "offer_id": "offer-REF-PHY-01-B",
+      "supplier_id": "supplier-B",
+      "product_id": "REF-PHY-01",
+      "unit_price": 42000,
+      "currency": "VND",
+      "available_stock": 40,
+      "lead_time_days": 2,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": ""
+    },
+    {
+      "offer_id": "offer-TXT-PHY-02-A",
+      "supplier_id": "supplier-A",
+      "product_id": "TXT-PHY-02",
+      "unit_price": 64000,
+      "currency": "VND",
+      "available_stock": 20,
+      "lead_time_days": 3,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": ""
+    },
+    {
+      "offer_id": "offer-TXT-PHY-02-D",
+      "supplier_id": "supplier-D",
+      "product_id": "TXT-PHY-02",
+      "unit_price": 61000,
+      "currency": "VND",
+      "available_stock": 20,
+      "lead_time_days": 5,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": ""
+    },
+    {
+      "offer_id": "offer-PAPER-A4-80-D",
+      "supplier_id": "supplier-D",
+      "product_id": "PAPER-A4-80",
+      "unit_price": 72000,
+      "currency": "VND",
+      "available_stock": 100,
+      "lead_time_days": 1,
+      "ttl_seconds": 86400,
+      "age_seconds": 3600,
+      "version": "v1",
+      "reliability": null,
+      "test_note": ""
+    }
+  ],
+  "test_scenarios": [
+    {
+      "id": "SC1",
+      "product_id": "PHY-LAB-01",
+      "requested_quantity": 30,
+      "available_quantity": 18,
+      "deadline_days_from_now": 3,
+      "budget": 1000000,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-A",
+        "total_cost": 780000,
+        "rejected": {
+          "supplier-B": [
+            "INSUFFICIENT_STOCK"
+          ],
+          "supplier-C": [
+            "MISSES_DEADLINE"
+          ],
+          "supplier-D": [
+            "STALE_OFFER"
+          ],
+          "supplier-E": [
+            "OVER_BUDGET"
+          ]
+        }
+      }
+    },
+    {
+      "id": "SC2",
+      "product_id": "PHY-LAB-02",
+      "requested_quantity": 60,
+      "available_quantity": 40,
+      "deadline_days_from_now": 5,
+      "budget": null,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-C",
+        "total_cost": 1300000
+      }
+    },
+    {
+      "id": "SC3",
+      "product_id": "PHY-LAB-03",
+      "requested_quantity": 20,
+      "available_quantity": 0,
+      "deadline_days_from_now": 5,
+      "budget": null,
+      "expected": {
+        "feasible": false,
+        "reason": "ALL_OFFERS_STALE"
+      }
+    },
+    {
+      "id": "SC4",
+      "product_id": "PHY-LAB-01",
+      "requested_quantity": 30,
+      "available_quantity": 18,
+      "deadline_days_from_now": 1,
+      "budget": 1000000,
+      "expected": {
+        "feasible": false,
+        "reason": "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"
+      }
+    },
+    {
+      "id": "SC5",
+      "product_id": "LABCOAT-L",
+      "requested_quantity": 10,
+      "available_quantity": 6,
+      "deadline_days_from_now": 5,
+      "budget": null,
+      "expected": {
+        "feasible": false,
+        "reason": "NO_OFFERS"
+      }
+    }
+  ]
+}
