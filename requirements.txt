@@ -1,0 +1,19 @@
+# Inventory & Procurement Planning Agent - Python 3.11+
+# Install: pip install -r requirements.txt
+# Note: Ollama (LLM runtime) is installed separately, not via pip.
+
+# API service
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+
+# Schema validation
+pydantic==2.14.4
+
+# HTTP client (Ollama, Registry, Broker, other Agents)
+httpx==0.29.0
+
+# Load config from .env
+python-dotenv==1.2.4
+
+# Testing
+pytest==9.2.0
