@@ -1,9 +1,9 @@
 # KNOWLEDGE ITEM CONTRACT
 
-> **Trạng thái:** DRAFT – chờ TV1, TV3, TV4 duyệt
-> **Owner semantics:** TV2 · **Owner persistence (bảng, index, migration):** TV4
+> **Trạng thái:** DRAFT – chờ Nghĩa, Hằng, Đanh duyệt
+> **Owner semantics:** Dương · **Owner persistence (bảng, index, migration):** Đanh
 > **Nguồn:** Kick-off mục XVI; slide thầy "Agent có thể học từ Agent khác", "Stale knowledge / Conflict"
-> Ký hiệu 🟡 = đề xuất mới của TV2, cần nhóm chốt.
+> Ký hiệu 🟡 = đề xuất mới của Dương, cần nhóm chốt.
 
 ## 1. Mục đích
 
@@ -67,19 +67,19 @@ receive → validate → update → query → refresh → expire
    - Bản mới có `timestamp` nhỏ hơn → bỏ qua (tin cũ đến muộn), ghi log.
    - Trùng `timestamp` nhưng khác `version` → giữ bản đang có, ghi log `KNOWLEDGE_CONFLICT`.
 4. **query**: trả các item `VALID` theo `knowledge_type` + `subject_id`; item quá hạn được chuyển `STALE` ngay lúc đọc (lazy expiration).
-5. **refresh**: không còn item `VALID` → gọi lại `get_supplier_offer` (qua TV3).
+5. **refresh**: không còn item `VALID` → gọi lại `get_supplier_offer` (qua module Agent Core của Hằng).
 6. **expire**: lazy khi query; có thể quét lúc khởi động (startup sweep) giống Reservation.
 
 Các offer khác supplier cho cùng sản phẩm **không** phải conflict; chúng cùng tồn tại để Planner so sánh.
 
 ## 5. Phân chia trách nhiệm
 
-| TV2 | TV4 |
+| Dương | Đanh |
 |---|---|
 | Field, semantics, provenance, freshness | Bảng, kiểu dữ liệu, index, constraint, migration |
 | Luật validate / update / query / expire | Đọc/ghi DB, transaction |
 
-Interface đề xuất TV4 cung cấp 🟡:
+Interface đề xuất Đanh cung cấp 🟡:
 
 ```python
 def save_knowledge_item(item: KnowledgeItem) -> None: ...
@@ -99,4 +99,4 @@ Index gợi ý: `(knowledge_type, subject_id, status)`.
 
 ## 7. Quy tắc thay đổi
 
-Không tự ý đổi field name, status hoặc semantics. Thay đổi phải được TV2 và TV4 thống nhất trước khi merge.
+Không tự ý đổi field name, status hoặc semantics. Thay đổi phải được Dương và Đanh thống nhất trước khi merge.

@@ -1,21 +1,21 @@
 # PROCUREMENT PLAN CONTRACT
 
-> **Trạng thái:** DRAFT – chờ TV1, TV3, TV4 duyệt
-> **Owner:** TV2
+> **Trạng thái:** DRAFT – chờ Nghĩa, Hằng, Đanh duyệt
+> **Owner:** Dương
 > **Nguồn:** Kick-off mục XII; `business-flow.md` mục 3.4, 3.6, 3.7
-> Ký hiệu 🟡 = đề xuất mới của TV2, cần nhóm chốt.
+> Ký hiệu 🟡 = đề xuất mới của Dương, cần nhóm chốt.
 
 ## 1. Mục đích
 
 Quy định đầu ra của Procurement Planner: chọn **một** Supplier đáp ứng toàn bộ phần thiếu hàng (shortage).
 
 Procurement Plan chỉ là **kế hoạch**: không nhập kho, không tạo Reservation.
-Muốn giữ hàng sau đó, người dùng phải gửi yêu cầu riêng và TV4 kiểm tra lại availability.
+Muốn giữ hàng sau đó, người dùng phải gửi yêu cầu riêng và Đanh kiểm tra lại availability.
 
 ## 2. Đầu vào
 
 ```text
-product_id, requested_quantity, available_quantity (từ TV4),
+product_id, requested_quantity, available_quantity (từ Đanh),
 deadline (có thể null), budget (có thể null), offers (danh sách SupplierOffer), now
 shortage = requested_quantity - available_quantity
 ```
@@ -104,7 +104,7 @@ Không dùng weighted score. Không chia đơn cho nhiều supplier.
 
 ### `rejected_offers` 🟡
 
-Liệt kê từng offer bị loại và lý do, để kết quả giải thích được (báo cáo mục 7.8) và để TV1 hiển thị.
+Liệt kê từng offer bị loại và lý do, để kết quả giải thích được (báo cáo mục 7.8) và để Nghĩa hiển thị.
 
 ## 6. Ánh xạ sang response của Agent
 
@@ -112,7 +112,7 @@ Theo `business-flow.md` mục 3.7:
 
 - Khả thi → `status = SUCCESS`, payload chứa plan.
 - Không khả thi → `status = ERROR`, `error_code = NO_FEASIBLE_PROCUREMENT`, payload vẫn giữ `available_quantity`, `shortage` và plan (có `reason`).
-- Supplier Agent không phản hồi → TV3 xử lý theo failure policy (`PARTIAL`/`ERROR`), không do Planner quyết định.
+- Supplier Agent không phản hồi → Hằng xử lý theo failure policy (`PARTIAL`/`ERROR`), không do Planner quyết định.
 
 ## 7. Interface module 🟡
 

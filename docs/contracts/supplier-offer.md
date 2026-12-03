@@ -1,9 +1,9 @@
 # SUPPLIER OFFER CONTRACT
 
-> **Trạng thái:** DRAFT – chờ TV1, TV3, TV4 duyệt
-> **Owner semantics, dataset, offer logic:** TV2 · **Endpoint, protocol, network call:** TV3
+> **Trạng thái:** DRAFT – chờ Nghĩa, Hằng, Đanh duyệt
+> **Owner semantics, dataset, offer logic:** Dương · **Endpoint, protocol, network call:** Hằng
 > **Nguồn:** Kick-off mục XI
-> Ký hiệu 🟡 = đề xuất mới của TV2, cần nhóm chốt.
+> Ký hiệu 🟡 = đề xuất mới của Dương, cần nhóm chốt.
 
 ## 1. Mục đích
 
@@ -88,16 +88,16 @@ Response payload 🟡:
 ## 6. Kiểm tra offer nhận được
 
 - Sai schema / thiếu field bắt buộc → loại offer đó, ghi log kèm `trace_id`, không làm hỏng các offer còn lại.
-- Response không đúng định dạng tổng thể → TV3 xử lý như *invalid response*.
-- Partner thật dùng format khác → TV3 viết adapter chuyển sang schema này; `source_agent` = `agent_id` của partner.
+- Response không đúng định dạng tổng thể → Hằng xử lý như *invalid response*.
+- Partner thật dùng format khác → Hằng viết adapter chuyển sang schema này; `source_agent` = `agent_id` của partner.
 - Offer hợp lệ được lưu thành KnowledgeItem (`knowledge_type = "supplier_offer"`, xem `knowledge-item.md`).
 
 ## 7. Mock Supplier Agent
 
 - Chỉ dùng trong development; **không** tính là real cross-team integration.
-- TV2 cung cấp dữ liệu (`data/suppliers/`) và hàm sinh offer; TV3 dựng service, endpoint, protocol.
+- Dương cung cấp dữ liệu (`data/suppliers/`) và hàm sinh offer; Hằng dựng service, endpoint, protocol.
 - Dataset mock cố ý có offer stale, thiếu hàng, trễ deadline, vượt budget và hòa giá để kiểm thử.
 
 ## 8. Quy tắc thay đổi
 
-Không tự ý đổi field name, kiểu dữ liệu hoặc semantics. Thay đổi phải được TV2 và TV3 thống nhất trước khi merge.
+Không tự ý đổi field name, kiểu dữ liệu hoặc semantics. Thay đổi phải được Dương và Hằng thống nhất trước khi merge.
