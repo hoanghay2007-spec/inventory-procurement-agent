@@ -1,0 +1,161 @@
+{
+  "version": "1.0",
+  "description": "Tồn kho khởi tạo cho demo/test (synthetic). TV2 đề xuất, TV4 quyết định cách nạp vào DB.",
+  "inventory": [
+    {
+      "product_id": "PHY-LAB-01",
+      "on_hand": 18,
+      "reserved": 0
+    },
+    {
+      "product_id": "PHY-LAB-02",
+      "on_hand": 40,
+      "reserved": 0
+    },
+    {
+      "product_id": "PHY-LAB-03",
+      "on_hand": 0,
+      "reserved": 0
+    },
+    {
+      "product_id": "TXT-MATH-01",
+      "on_hand": 3,
+      "reserved": 0
+    },
+    {
+      "product_id": "TXT-MATH-01B",
+      "on_hand": 15,
+      "reserved": 0
+    },
+    {
+      "product_id": "TXT-MATH-02",
+      "on_hand": 25,
+      "reserved": 0
+    },
+    {
+      "product_id": "TXT-LA-01",
+      "on_hand": 30,
+      "reserved": 0
+    },
+    {
+      "product_id": "TXT-PHY-01",
+      "on_hand": 12,
+      "reserved": 0
+    },
+    {
+      "product_id": "TXT-PHY-02",
+      "on_hand": 8,
+      "reserved": 0
+    },
+    {
+      "product_id": "TXT-CS-01",
+      "on_hand": 20,
+      "reserved": 0
+    },
+    {
+      "product_id": "REF-MATH-01",
+      "on_hand": 10,
+      "reserved": 0
+    },
+    {
+      "product_id": "REF-PHY-01",
+      "on_hand": 6,
+      "reserved": 0
+    },
+    {
+      "product_id": "REF-DS-01",
+      "on_hand": 5,
+      "reserved": 0
+    },
+    {
+      "product_id": "REF-ENG-01",
+      "on_hand": 4,
+      "reserved": 0
+    },
+    {
+      "product_id": "CALC-570VN",
+      "on_hand": 5,
+      "reserved": 0
+    },
+    {
+      "product_id": "CALC-580VNX",
+      "on_hand": 20,
+      "reserved": 0
+    },
+    {
+      "product_id": "CALC-VN570",
+      "on_hand": 15,
+      "reserved": 0
+    },
+    {
+      "product_id": "CALC-BASIC",
+      "on_hand": 30,
+      "reserved": 0
+    },
+    {
+      "product_id": "PEN-BLUE-TL",
+      "on_hand": 200,
+      "reserved": 0
+    },
+    {
+      "product_id": "PEN-BLUE-BN",
+      "on_hand": 150,
+      "reserved": 0
+    },
+    {
+      "product_id": "PEN-BLACK-TL",
+      "on_hand": 120,
+      "reserved": 0
+    },
+    {
+      "product_id": "NB-200-A4",
+      "on_hand": 60,
+      "reserved": 0
+    },
+    {
+      "product_id": "NB-120-B5",
+      "on_hand": 80,
+      "reserved": 0
+    },
+    {
+      "product_id": "PAPER-A4-70",
+      "on_hand": 25,
+      "reserved": 0
+    },
+    {
+      "product_id": "PAPER-A4-80",
+      "on_hand": 10,
+      "reserved": 0
+    },
+    {
+      "product_id": "GRAPH-PAPER",
+      "on_hand": 40,
+      "reserved": 0
+    },
+    {
+      "product_id": "USB-32-A",
+      "on_hand": 0,
+      "reserved": 0
+    },
+    {
+      "product_id": "USB-32-B",
+      "on_hand": 12,
+      "reserved": 0
+    },
+    {
+      "product_id": "USB-64-A",
+      "on_hand": 7,
+      "reserved": 0
+    },
+    {
+      "product_id": "LABCOAT-M",
+      "on_hand": 10,
+      "reserved": 0
+    },
+    {
+      "product_id": "LABCOAT-L",
+      "on_hand": 6,
+      "reserved": 0
+    }
+  ]
+}
