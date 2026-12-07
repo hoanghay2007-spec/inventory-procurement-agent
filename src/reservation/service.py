@@ -89,6 +89,11 @@ class ReservationService:
                     time.sleep(random.uniform(0.01, 0.05) * (attempt + 1))
                     continue
                 raise
+            except Exception:
+                # Một transaction có thể đã được rollback bởi tầng xử lý bên trong;
+                # rollback lần nữa là an toàn và tránh Session còn transaction dang dở.
+                self._db.rollback()
+                raise
         raise RuntimeError("Không thể hoàn tất transaction sau số lần retry deadlock tối đa")
 
     def _check_idempotency(
