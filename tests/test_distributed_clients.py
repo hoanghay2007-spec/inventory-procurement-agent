@@ -36,7 +36,6 @@ def make_settings(tmp_path, **overrides):
         "request_timeout": 2.0,
         "broker_poll_wait": 20,
         "broker_reconnect_seconds": 0.1,
-        "max_retries": 1,
     }
     values.update(overrides)
     return Settings(**values)
