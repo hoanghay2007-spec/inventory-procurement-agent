@@ -2,14 +2,12 @@
 
 ## 1. Mục đích
 
-Tài liệu quy định cấu trúc Supplier Offer được sử dụng trong Procurement Planning.
+Tài liệu quy định dữ liệu Supplier Offer được sử dụng làm đầu vào cho Procurement Planning và Persistent Knowledge.
 
-Supplier Offer cung cấp thông tin về khả năng đáp ứng nhu cầu thu mua của một Supplier đối với một Product.
+Ranh giới ownership:
 
-Contract này là ranh giới phối hợp giữa:
-
-- **TV2:** Supplier Dataset, Offer Data và Procurement Business Logic.
-- **TV3:** Supplier Agent Service, Endpoint, Protocol và Network Communication.
+- **TV2:** Supplier Dataset, Offer Data, Offer Business Semantics, validation phục vụ Procurement và Supplier Ranking.
+- **TV3:** Supplier Agent Service Shell, Endpoint, Agent Protocol, Message Envelope, Network Communication, Timeout/Retry và Trace Propagation.
 
 ## 2. Capability
 
@@ -19,7 +17,7 @@ Tên capability:
 get_supplier_offer
 ```
 
-Capability này được sử dụng để yêu cầu Supplier Agent cung cấp Offer cho Product và Quantity cần thu mua.
+Capability yêu cầu Supplier Agent cung cấp Offer cho Product và Quantity cần thu mua. Capability và network call phải được đóng gói theo API/Message Envelope Contract do TV3 quản lý.
 
 ## 3. Supplier Offer Schema
 
@@ -51,68 +49,48 @@ Ví dụ:
 }
 ```
 
-Lưu ý:
+Giữ nguyên field name theo phân công nhóm. Không tự đổi:
+- `price` thành `unit_price`;
+- `lead_time` thành `lead_time_days`;
+- `TTL` thành `ttl_seconds`.
 
-- Giữ nguyên tên field theo `pccv-htpt.docx`.
-- Không tự đổi `price` thành `unit_price`.
-- Không tự đổi `lead_time` thành `lead_time_days`.
-- Không tự đổi `TTL` thành `ttl_seconds`.
-- Không tự thêm field bắt buộc nếu chưa được các Owner thống nhất.
+Không tự thêm field bắt buộc như `offer_id`, `version` hoặc `reliability` khi chưa được các Owner thống nhất.
 
 ## 4. Field Semantics và Validation
 
-Các quy tắc kiểu dữ liệu dưới đây là contract đề xuất để hai module có thể tích hợp. Những đơn vị hoặc giới hạn chưa được tài liệu nguồn xác định phải được Owner xác nhận.
+Các quy tắc dưới đây là validation đề xuất để hỗ trợ tích hợp; đơn vị/giới hạn chưa được nguồn chốt phải giữ ở trạng thái Pending.
 
-| Field | Quy tắc đề xuất |
+| Field | Quy tắc |
 |---|---|
 | `supplier_id` | String không rỗng |
 | `product_id` | String không rỗng, phải khớp Product cần hỏi |
-| `price` | Number dương, tính theo VND trên một đơn vị Product |
+| `price` | Number; giá trị và currency phải được diễn giải nhất quán giữa các Supplier |
 | `available_stock` | Integer không âm |
-| `lead_time` | Integer không âm, đơn vị ngày |
-| `timestamp` | ISO-8601 datetime |
-| `TTL` | Integer không âm, đơn vị giây |
+| `lead_time` | Integer; đơn vị cần Owner xác nhận |
+| `timestamp` | Datetime có timezone rõ ràng |
+| `TTL` | Integer; đơn vị cần Owner xác nhận |
 | `source_agent` | String định danh Agent nguồn |
 
-Các trường hợp cần xử lý:
-
-- `available_stock = 0`: Offer không đáp ứng được nhu cầu có Shortage dương.
-- `TTL = 0`: Offer hết hạn ngay tại thời điểm kiểm tra.
-- `price <= 0`: Offer không hợp lệ theo validation đề xuất.
-- `lead_time < 0`: Offer không hợp lệ.
-- `product_id` khác Product được yêu cầu: không sử dụng Offer cho request hiện tại.
+Không sử dụng Offer có Product không khớp hoặc dữ liệu không hợp lệ. Offer không hợp lệ phải được loại khỏi tập đầu vào Procurement; việc response tổng thể sai schema được xử lý theo Invalid Response của TV3.
 
 ## 5. Freshness và TTL
 
-Supplier Offer có hai thông tin thời gian:
-
-- `timestamp`: thời điểm Offer được tạo hoặc cập nhật.
-- `TTL`: khoảng thời gian Offer còn hiệu lực.
-
-Thời điểm hết hạn:
+Freshness được xác định theo:
 
 ```text
 expires_at = timestamp + TTL
-```
-
-Quy tắc kiểm tra:
-
-```text
 now < expires_at  -> Offer còn hiệu lực
 now >= expires_at -> Offer stale
 ```
 
-Procurement Planner không được sử dụng Offer stale để chọn Supplier.
-
-Không được tự refresh timestamp của Offer cũ để làm Offer có vẻ còn mới.
+Procurement Planner không được sử dụng Offer stale để chọn Supplier. Không được refresh timestamp của Offer cũ chỉ để làm Offer có vẻ còn mới.
 
 Nếu Offer stale:
-
 1. Loại Offer khỏi tập phương án hợp lệ.
-2. Nếu cần, yêu cầu Supplier Agent cung cấp Offer mới.
-3. Nếu không có Offer hợp lệ, Procurement Planner trả kết quả không khả thi theo Procurement Contract.
+2. Nếu cần, yêu cầu Supplier Agent cung cấp Offer mới thông qua Agent Core của TV3.
+3. Nếu không có Offer hợp lệ, xử lý kết quả theo Procurement Contract và Error Model.
 
-Timestamp phải có timezone rõ ràng để tránh so sánh sai giữa các Agent.
+**Pending:** tài liệu phân công chưa chốt đơn vị của `TTL`, đơn vị của `lead_time`, và timestamp là thời điểm tạo hay cập nhật Offer. TV2 và TV3 phải xác nhận các đơn vị/ý nghĩa này trước khi dùng làm quy tắc triển khai hoặc so sánh deadline. Không mặc định `TTL` là seconds hoặc `lead_time` là ngày nếu chưa được xác nhận.
 
 ## 6. Supplier Offer Request
 
@@ -122,7 +100,7 @@ Capability:
 get_supplier_offer
 ```
 
-Payload đề xuất:
+Payload nghiệp vụ tối thiểu:
 
 ```json
 {
@@ -131,19 +109,17 @@ Payload đề xuất:
 }
 ```
 
-Quy tắc:
-
 - `product_id` là Product cần thu mua.
-- `quantity` là Shortage cần Supplier đáp ứng.
-- `quantity` phải là Integer lớn hơn 0.
+- `quantity` là Shortage cần Supplier đáp ứng và phải là Integer lớn hơn 0.
+- Request chỉ yêu cầu báo giá/khả năng cung cấp; không tạo Reservation và không phát sinh giao dịch mua hàng.
 
-Request này chỉ yêu cầu báo giá/khả năng cung cấp; không tạo Reservation và không phát sinh giao dịch mua hàng.
+Request/response thực tế phải tuân thủ Shared Message Envelope và API/Protocol Contract. Tài liệu này không định nghĩa Envelope riêng.
 
 ## 7. Supplier Offer Response
 
-Response trả về Supplier Offer theo schema tại mục 3.
+Response nghiệp vụ chứa Supplier Offer theo schema tại mục 3. Có thể trả một Offer hoặc nhiều Offer theo khả năng Supplier Agent; cardinality cần được TV2/TV3 xác nhận trước khi tích hợp.
 
-Ví dụ:
+Ví dụ một Offer:
 
 ```json
 {
@@ -158,150 +134,68 @@ Ví dụ:
 }
 ```
 
-Response khi tích hợp Agent-to-Agent phải tuân theo Message Envelope và API/Protocol Contract đang được TV3 quản lý.
+Broker/Agent transport chỉ chuyển message, không diễn giải Supplier Offer. TV3 chịu correlation và trace propagation.
 
-Không tự định nghĩa một Message Envelope riêng cho Supplier Offer.
+## 8. Procurement Feasibility Boundary
 
-## 8. Procurement Feasibility
+TV2 chịu Procurement Feasibility và Supplier Ranking. Planner sử dụng các thông tin của Offer để kiểm tra:
 
-Procurement Planner sử dụng Supplier Offer để kiểm tra tính khả thi.
+1. Product có khớp Product cần thu mua không.
+2. Supplier Stock có đáp ứng toàn bộ Shortage không.
+3. Lead Time có đáp ứng Deadline không, sau khi đơn vị được Owner xác nhận.
+4. Total Cost có nằm trong Budget không.
+5. Offer còn Fresh theo TTL đã được xác nhận không.
 
-### Phase 1 – Feasibility Filtering
-
-Loại Offer nếu không đáp ứng một trong các điều kiện:
-
-1. `available_stock` nhỏ hơn Shortage.
-2. `lead_time` không đáp ứng Deadline.
-3. Tổng chi phí vượt Budget.
-4. Offer đã stale.
-5. Offer không khớp Product cần thu mua.
-
-Công thức:
+Công thức chi phí:
 
 ```text
 total_cost = price * shortage
 ```
 
-Điều kiện ngân sách:
+Nếu Budget không được cung cấp, không áp dụng giới hạn Budget. Core chỉ chọn một Supplier đáp ứng toàn bộ Shortage; không cộng stock từ nhiều Supplier để tạo phương án mua nhiều Supplier.
 
-```text
-total_cost <= budget
-```
+Không dùng Weighted Score nếu chưa có thống nhất của nhóm.
 
-Nếu Budget không được cung cấp, không áp dụng giới hạn Budget.
+## 9. Failure Boundary
 
-### Phase 2 – Ranking
+Phân biệt rõ:
+- Không có Offer phù hợp: kết quả nghiệp vụ Procurement không khả thi.
+- Supplier Agent timeout/unavailable: Communication Failure do TV3 xử lý.
+- Response tổng thể sai schema: Invalid Response do TV3 xử lý ở integration boundary.
+- Một Offer riêng lẻ sai field: TV2 loại Offer đó khỏi tập dữ liệu hợp lệ, đồng thời ghi nhận lỗi validation.
 
-Trong các Offer hợp lệ:
+Status và error code của response cuối phải theo API Contract/Error Model; không tự định nghĩa response envelope hoặc error code mới tại đây.
 
-1. Total Cost thấp nhất.
-2. Nếu Total Cost bằng nhau, chọn Lead Time ngắn hơn.
-3. Nếu vẫn bằng nhau và có Reliability Data đáng tin cậy, ưu tiên Reliability tốt hơn.
+## 10. Mock Supplier Agent
 
-Không sử dụng Weighted Score trong Core.
+- Mock chỉ phục vụ development/test; không được tính là real cross-team integration.
+- TV2 cung cấp Supplier Dataset và business logic tạo Offer.
+- TV3 phụ trách service shell, endpoint, protocol và network communication.
+- Dataset test nên có các trường hợp đủ/thiếu stock, trễ deadline, vượt budget và stale Offer sau khi đơn vị thời gian được chốt.
 
-### Supplier Selection Constraint
-
-Core chỉ chọn một Supplier đáp ứng toàn bộ Shortage.
-
-Ví dụ:
-
-```text
-shortage = 12
-
-Supplier A:
-available_stock = 10
-
-Supplier B:
-available_stock = 15
-```
-
-Supplier A bị loại vì không đủ số lượng.
-
-Supplier B có thể được xem xét nếu các điều kiện còn lại đều hợp lệ.
-
-Không cộng Stock của Supplier A và Supplier B để tạo một phương án mua hàng nhiều Supplier.
-
-## 9. No Feasible Offer
-
-Nếu không có Offer đáp ứng tất cả điều kiện:
-
-```json
-{
-  "product_id": "PEN-BLUE-01",
-  "requested_quantity": 30,
-  "available_quantity": 18,
-  "shortage": 12,
-  "feasible": false,
-  "selected_supplier": null,
-  "total_cost": null,
-  "currency": "VND",
-  "reason": "NO_SUPPLIER_MEETS_DEADLINE"
-}
-```
-
-Đây là kết quả nghiệp vụ hợp lệ, không mặc định là lỗi hệ thống.
-
-Phân biệt:
-
-- Supplier không đáp ứng Deadline: Business Infeasibility.
-- Supplier Agent không phản hồi: Communication Failure.
-- Response sai schema: Invalid Response.
-- Offer stale: Không đủ dữ liệu hợp lệ để chọn Supplier.
-
-Không gộp các trường hợp trên thành cùng một lỗi.
-
-## 10. Ownership và Integration Boundary
+## 11. Ownership
 
 | Nội dung | Owner |
 |---|---|
-| Supplier Dataset | TV2 |
-| Offer Business Semantics | TV2 |
-| Offer Validation phục vụ Procurement | TV2 |
-| Procurement Feasibility | TV2 |
-| Supplier Ranking | TV2 |
+| Supplier Dataset / Offer Semantics | TV2 |
+| Offer Validation cho Procurement | TV2 |
+| Procurement Feasibility / Ranking | TV2 |
 | Mock Supplier Offer Data | TV2 |
-| Supplier Agent Service Shell | TV3 |
-| Supplier Endpoint | TV3 |
-| Network Communication | TV3 |
-| Timeout / Retry | TV3 |
-| Message Envelope / Trace Propagation | TV3 |
+| Supplier Agent Service / Endpoint | TV3 |
+| Message Envelope / Protocol | TV3 |
+| Timeout / Retry / Agent Unavailable | TV3 |
+| Trace Propagation | TV3 |
 
-TV3 không tự thay đổi Procurement Business Logic.
-
-TV2 không tự thay đổi Agent Protocol hoặc Network Endpoint.
-
-Mọi thay đổi ảnh hưởng cả hai module phải được TV2 và TV3 thống nhất trước khi merge.
-
-## 11. Test Cases
-
-Các test case tối thiểu:
-
-| Case | Input / Condition | Expected Result |
-|---|---|---|
-| Valid Offer | Tất cả field hợp lệ | Offer được chấp nhận |
-| Insufficient Stock | Stock nhỏ hơn Shortage | Loại Offer |
-| Deadline Not Met | Lead Time vượt Deadline | Loại Offer |
-| Over Budget | Total Cost vượt Budget | Loại Offer |
-| Stale Offer | `now >= timestamp + TTL` | Loại Offer |
-| Wrong Product | Product ID không khớp | Loại Offer |
-| Zero Stock | `available_stock = 0` | Không đáp ứng Shortage dương |
-| Invalid Price | Price không hợp lệ | Reject Offer |
-| No Feasible Offer | Không có Offer hợp lệ | `feasible = false` |
-| Supplier Timeout | Supplier Agent không phản hồi | TV3 xử lý Communication Failure |
-| Invalid Response | Response không đúng schema | TV3 báo Invalid Response |
+Thay đổi ảnh hưởng cả TV2 và TV3 phải được hai Owner thống nhất trước khi merge.
 
 ## 12. Pending Owner Confirmation
 
-Các điểm sau cần TV2 và TV3 xác nhận trước khi code tích hợp:
+1. Đơn vị chính thức của `price` và currency áp dụng.
+2. Đơn vị chính thức của `lead_time`.
+3. Đơn vị chính thức của `TTL`.
+4. Timestamp là thời điểm tạo hay cập nhật Offer.
+5. Quy tắc xử lý timestamp nằm trong tương lai.
+6. Supplier Agent trả một Offer hay danh sách Offer.
+7. Cách xử lý nhiều Offer của cùng một Supplier.
 
-1. Đơn vị chính thức của `price` và `lead_time`.
-2. Đơn vị chính thức của `TTL`.
-3. `timestamp` là thời điểm tạo Offer hay cập nhật Offer gần nhất.
-4. Quy tắc xử lý Offer có timestamp nằm trong tương lai.
-5. Có sử dụng `reliability` trong Supplier Dataset hay không.
-6. Cách biểu diễn Supplier Error trong Message Envelope.
-7. Supplier Agent trả một Offer hay danh sách Offer trong một response.
-8. Cách xử lý nhiều Offer của cùng một Supplier.
-
-Không tự thêm field vào schema tối thiểu trước khi hai Owner xác nhận.
+Không tự thêm field vào schema tối thiểu trước khi Owner xác nhận.
