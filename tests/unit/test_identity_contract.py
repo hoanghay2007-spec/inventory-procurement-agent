@@ -9,6 +9,11 @@ from src.distributed.identity import IdentityError, IdentityTokenClient
 from src.distributed.config import Settings
 
 
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
 def make_settings(tmp_path):
     credentials = tmp_path / "credentials.json"
     credentials.write_text(
