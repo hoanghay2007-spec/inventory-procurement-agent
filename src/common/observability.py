@@ -53,6 +53,8 @@ def log_agent_request(
     http_status: int,
     error: str | None = None,
     retry_count: int = 0,
+    conversation_id: str | None = None,
+    agent_id: str | None = None,
 ) -> None:
     """Ghi log kết quả xử lý một request của Agent."""
     logger.log(
@@ -62,6 +64,8 @@ def log_agent_request(
             "event": "agent_request_completed",
             "trace_id": trace_id,
             "message_id": message_id,
+            "conversation_id": conversation_id,
+            "agent_id": agent_id,
             "latency_ms": latency_ms,
             "retry_count": retry_count,
             "error": error,
