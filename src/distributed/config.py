@@ -18,6 +18,7 @@ class Settings:
         "IDENTITY_URL", "https://identity.truongson.dev"
     ).rstrip("/")
     broker_url: str = os.getenv("BROKER_URL", "").rstrip("/")
+    registry_url: str = os.getenv("REGISTRY_URL", "https://103-180-134-53.sslip.io").rstrip("/")
     token_resource: str = os.getenv(
         "TOKEN_RESOURCE", "urn:mi4304:staging:broker"
     )
