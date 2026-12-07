@@ -17,6 +17,7 @@ TOKEN_REFRESH_MARGIN = 30
 class CachedToken:
     value: str
     expires_at: float
+    refresh_at: float
 
 
 class IdentityError(RuntimeError):
@@ -52,8 +53,7 @@ class IdentityTokenClient:
         async with self._lock:
             if (
                 self._token is not None
-                and self._token.expires_at - time.monotonic()
-                > TOKEN_REFRESH_MARGIN
+                and time.monotonic() < self._token.refresh_at
             ):
                 return self._token.value
 
@@ -111,9 +111,12 @@ class IdentityTokenClient:
 
                 # For very short-lived tokens, avoid a refresh loop caused by
                 # the normal 30s margin; cache only while still valid.
+                now = time.monotonic()
+                refresh_margin = min(TOKEN_REFRESH_MARGIN, expires_in * 0.1)
                 self._token = CachedToken(
                     value=token,
-                    expires_at=time.monotonic() + expires_in,
+                    expires_at=now + expires_in,
+                    refresh_at=now + expires_in - refresh_margin,
                 )
                 return token
 
