@@ -1,0 +1,534 @@
+{
+  "version": "1.0",
+  "description": "Product Dataset – Campus Bookstore (synthetic). Owner: TV2.",
+  "currency": "VND",
+  "products": [
+    {
+      "product_id": "PHY-LAB-01",
+      "name": "Tài liệu thí nghiệm Vật lý đại cương 1",
+      "category": "lab_manual",
+      "unit": "cuốn",
+      "list_price": 25000,
+      "attributes": {
+        "course_code": "PH1110",
+        "lab_number": 1
+      },
+      "substitutable": false,
+      "aliases": [
+        "TN vật lý 1",
+        "thí nghiệm VLĐC 1",
+        "tài liệu thí nghiệm vật lý đại cương 1",
+        "lab vật lý 1"
+      ]
+    },
+    {
+      "product_id": "PHY-LAB-02",
+      "name": "Tài liệu thí nghiệm Vật lý đại cương 2",
+      "category": "lab_manual",
+      "unit": "cuốn",
+      "list_price": 25000,
+      "attributes": {
+        "course_code": "PH1120",
+        "lab_number": 2
+      },
+      "substitutable": false,
+      "aliases": [
+        "TN vật lý 2",
+        "thí nghiệm VLĐC 2",
+        "tài liệu thí nghiệm vật lý đại cương 2",
+        "lab vật lý 2"
+      ]
+    },
+    {
+      "product_id": "PHY-LAB-03",
+      "name": "Tài liệu thí nghiệm Vật lý đại cương 3",
+      "category": "lab_manual",
+      "unit": "cuốn",
+      "list_price": 25000,
+      "attributes": {
+        "course_code": "PH1130",
+        "lab_number": 3
+      },
+      "substitutable": false,
+      "aliases": [
+        "TN vật lý 3",
+        "thí nghiệm VLĐC 3",
+        "tài liệu thí nghiệm vật lý đại cương 3",
+        "lab vật lý 3"
+      ]
+    },
+    {
+      "product_id": "TXT-MATH-01",
+      "name": "Giáo trình Giải tích 1 (tái bản 2024)",
+      "category": "textbook",
+      "unit": "cuốn",
+      "list_price": 68000,
+      "attributes": {
+        "course_code": "MI1111",
+        "edition_year": 2024
+      },
+      "substitutable": true,
+      "aliases": [
+        "giải tích 1",
+        "giáo trình giải tích 1",
+        "GT1"
+      ]
+    },
+    {
+      "product_id": "TXT-MATH-01B",
+      "name": "Giáo trình Giải tích 1 (tái bản 2021)",
+      "category": "textbook",
+      "unit": "cuốn",
+      "list_price": 60000,
+      "attributes": {
+        "course_code": "MI1111",
+        "edition_year": 2021
+      },
+      "substitutable": true,
+      "aliases": [
+        "giải tích 1 bản cũ",
+        "giáo trình giải tích 1 2021"
+      ]
+    },
+    {
+      "product_id": "TXT-MATH-02",
+      "name": "Giáo trình Giải tích 2",
+      "category": "textbook",
+      "unit": "cuốn",
+      "list_price": 65000,
+      "attributes": {
+        "course_code": "MI1121",
+        "edition_year": 2023
+      },
+      "substitutable": true,
+      "aliases": [
+        "giải tích 2",
+        "giáo trình giải tích 2",
+        "GT2"
+      ]
+    },
+    {
+      "product_id": "TXT-LA-01",
+      "name": "Giáo trình Đại số tuyến tính",
+      "category": "textbook",
+      "unit": "cuốn",
+      "list_price": 62000,
+      "attributes": {
+        "course_code": "MI1141",
+        "edition_year": 2023
+      },
+      "substitutable": true,
+      "aliases": [
+        "đại số tuyến tính",
+        "đại số",
+        "ĐSTT"
+      ]
+    },
+    {
+      "product_id": "TXT-PHY-01",
+      "name": "Giáo trình Vật lý đại cương 1",
+      "category": "textbook",
+      "unit": "cuốn",
+      "list_price": 72000,
+      "attributes": {
+        "course_code": "PH1110",
+        "edition_year": 2023
+      },
+      "substitutable": true,
+      "aliases": [
+        "giáo trình vật lý 1",
+        "sách vật lý đại cương 1"
+      ]
+    },
+    {
+      "product_id": "TXT-PHY-02",
+      "name": "Giáo trình Vật lý đại cương 2",
+      "category": "textbook",
+      "unit": "cuốn",
+      "list_price": 72000,
+      "attributes": {
+        "course_code": "PH1120",
+        "edition_year": 2023
+      },
+      "substitutable": true,
+      "aliases": [
+        "giáo trình vật lý 2",
+        "sách vật lý đại cương 2"
+      ]
+    },
+    {
+      "product_id": "TXT-CS-01",
+      "name": "Giáo trình Nhập môn lập trình",
+      "category": "textbook",
+      "unit": "cuốn",
+      "list_price": 80000,
+      "attributes": {
+        "course_code": "IT1110",
+        "edition_year": 2024
+      },
+      "substitutable": true,
+      "aliases": [
+        "nhập môn lập trình",
+        "tin học đại cương",
+        "sách lập trình C"
+      ]
+    },
+    {
+      "product_id": "REF-MATH-01",
+      "name": "Bài tập Giải tích 1",
+      "category": "reference_book",
+      "unit": "cuốn",
+      "list_price": 45000,
+      "attributes": {
+        "course_code": "MI1111",
+        "edition_year": 2022
+      },
+      "substitutable": true,
+      "aliases": [
+        "bài tập giải tích 1",
+        "BT giải tích 1"
+      ]
+    },
+    {
+      "product_id": "REF-PHY-01",
+      "name": "Bài tập Vật lý đại cương 1",
+      "category": "reference_book",
+      "unit": "cuốn",
+      "list_price": 48000,
+      "attributes": {
+        "course_code": "PH1110",
+        "edition_year": 2022
+      },
+      "substitutable": true,
+      "aliases": [
+        "bài tập vật lý 1",
+        "BT vật lý đại cương 1"
+      ]
+    },
+    {
+      "product_id": "REF-DS-01",
+      "name": "Cấu trúc dữ liệu và giải thuật",
+      "category": "reference_book",
+      "unit": "cuốn",
+      "list_price": 95000,
+      "attributes": {
+        "course_code": "IT3011",
+        "edition_year": 2023
+      },
+      "substitutable": true,
+      "aliases": [
+        "cấu trúc dữ liệu",
+        "CTDL",
+        "CTDL&GT"
+      ]
+    },
+    {
+      "product_id": "REF-ENG-01",
+      "name": "Luyện thi TOEIC 600+",
+      "category": "reference_book",
+      "unit": "cuốn",
+      "list_price": 120000,
+      "attributes": {
+        "course_code": "FL1100",
+        "edition_year": 2024
+      },
+      "substitutable": true,
+      "aliases": [
+        "TOEIC",
+        "sách TOEIC",
+        "luyện thi TOEIC"
+      ]
+    },
+    {
+      "product_id": "CALC-570VN",
+      "name": "Máy tính Casio fx-570VN Plus",
+      "category": "calculator",
+      "unit": "chiếc",
+      "list_price": 520000,
+      "attributes": {
+        "calculator_type": "scientific",
+        "exam_approved": true,
+        "brand": "Casio"
+      },
+      "substitutable": true,
+      "aliases": [
+        "570VN",
+        "fx-570VN",
+        "máy tính casio 570",
+        "máy tính khoa học"
+      ]
+    },
+    {
+      "product_id": "CALC-580VNX",
+      "name": "Máy tính Casio fx-580VN X",
+      "category": "calculator",
+      "unit": "chiếc",
+      "list_price": 690000,
+      "attributes": {
+        "calculator_type": "scientific",
+        "exam_approved": true,
+        "brand": "Casio"
+      },
+      "substitutable": true,
+      "aliases": [
+        "580VNX",
+        "fx-580",
+        "máy tính casio 580"
+      ]
+    },
+    {
+      "product_id": "CALC-VN570",
+      "name": "Máy tính Vinacal 570ES Plus II",
+      "category": "calculator",
+      "unit": "chiếc",
+      "list_price": 380000,
+      "attributes": {
+        "calculator_type": "scientific",
+        "exam_approved": true,
+        "brand": "Vinacal"
+      },
+      "substitutable": true,
+      "aliases": [
+        "vinacal",
+        "vinacal 570",
+        "máy tính vinacal"
+      ]
+    },
+    {
+      "product_id": "CALC-BASIC",
+      "name": "Máy tính cầm tay cơ bản 12 số",
+      "category": "calculator",
+      "unit": "chiếc",
+      "list_price": 90000,
+      "attributes": {
+        "calculator_type": "basic",
+        "exam_approved": false,
+        "brand": "Generic"
+      },
+      "substitutable": true,
+      "aliases": [
+        "máy tính cơ bản",
+        "máy tính bỏ túi"
+      ]
+    },
+    {
+      "product_id": "PEN-BLUE-TL",
+      "name": "Bút bi xanh Thiên Long TL-027",
+      "category": "stationery",
+      "unit": "chiếc",
+      "list_price": 5000,
+      "attributes": {
+        "item_type": "ballpoint_pen",
+        "ink_color": "blue",
+        "brand": "Thiên Long"
+      },
+      "substitutable": true,
+      "aliases": [
+        "bút bi xanh",
+        "bút xanh",
+        "bút thiên long xanh"
+      ]
+    },
+    {
+      "product_id": "PEN-BLUE-BN",
+      "name": "Bút bi xanh Bến Nghé B-01",
+      "category": "stationery",
+      "unit": "chiếc",
+      "list_price": 4000,
+      "attributes": {
+        "item_type": "ballpoint_pen",
+        "ink_color": "blue",
+        "brand": "Bến Nghé"
+      },
+      "substitutable": true,
+      "aliases": [
+        "bút bến nghé xanh"
+      ]
+    },
+    {
+      "product_id": "PEN-BLACK-TL",
+      "name": "Bút bi đen Thiên Long TL-027",
+      "category": "stationery",
+      "unit": "chiếc",
+      "list_price": 5000,
+      "attributes": {
+        "item_type": "ballpoint_pen",
+        "ink_color": "black",
+        "brand": "Thiên Long"
+      },
+      "substitutable": true,
+      "aliases": [
+        "bút bi đen",
+        "bút đen"
+      ]
+    },
+    {
+      "product_id": "NB-200-A4",
+      "name": "Vở kẻ ngang A4 200 trang",
+      "category": "stationery",
+      "unit": "cuốn",
+      "list_price": 32000,
+      "attributes": {
+        "item_type": "notebook",
+        "paper_size": "A4",
+        "pages": 200
+      },
+      "substitutable": true,
+      "aliases": [
+        "vở A4",
+        "vở 200 trang",
+        "vở kẻ ngang"
+      ]
+    },
+    {
+      "product_id": "NB-120-B5",
+      "name": "Vở kẻ ngang B5 120 trang",
+      "category": "stationery",
+      "unit": "cuốn",
+      "list_price": 15000,
+      "attributes": {
+        "item_type": "notebook",
+        "paper_size": "B5",
+        "pages": 120
+      },
+      "substitutable": true,
+      "aliases": [
+        "vở B5",
+        "vở 120 trang"
+      ]
+    },
+    {
+      "product_id": "PAPER-A4-70",
+      "name": "Giấy in A4 70gsm (ram 500 tờ)",
+      "category": "stationery",
+      "unit": "ram",
+      "list_price": 65000,
+      "attributes": {
+        "item_type": "printing_paper",
+        "paper_size": "A4",
+        "gsm": 70
+      },
+      "substitutable": true,
+      "aliases": [
+        "giấy A4",
+        "giấy in",
+        "giấy A4 70"
+      ]
+    },
+    {
+      "product_id": "PAPER-A4-80",
+      "name": "Giấy in A4 80gsm (ram 500 tờ)",
+      "category": "stationery",
+      "unit": "ram",
+      "list_price": 85000,
+      "attributes": {
+        "item_type": "printing_paper",
+        "paper_size": "A4",
+        "gsm": 80
+      },
+      "substitutable": true,
+      "aliases": [
+        "giấy A4 80",
+        "giấy in dày"
+      ]
+    },
+    {
+      "product_id": "GRAPH-PAPER",
+      "name": "Giấy kẻ ô ly vẽ đồ thị thí nghiệm (tập 20 tờ)",
+      "category": "stationery",
+      "unit": "tập",
+      "list_price": 12000,
+      "attributes": {
+        "item_type": "graph_paper",
+        "paper_size": "A4"
+      },
+      "substitutable": true,
+      "aliases": [
+        "giấy kẻ ô ly",
+        "giấy vẽ đồ thị",
+        "giấy milimet"
+      ]
+    },
+    {
+      "product_id": "USB-32-A",
+      "name": "USB Kingston 32GB",
+      "category": "accessory",
+      "unit": "chiếc",
+      "list_price": 110000,
+      "attributes": {
+        "item_type": "usb",
+        "capacity_gb": 32,
+        "brand": "Kingston"
+      },
+      "substitutable": true,
+      "aliases": [
+        "USB 32GB",
+        "usb kingston"
+      ]
+    },
+    {
+      "product_id": "USB-32-B",
+      "name": "USB SanDisk 32GB",
+      "category": "accessory",
+      "unit": "chiếc",
+      "list_price": 105000,
+      "attributes": {
+        "item_type": "usb",
+        "capacity_gb": 32,
+        "brand": "SanDisk"
+      },
+      "substitutable": true,
+      "aliases": [
+        "usb sandisk"
+      ]
+    },
+    {
+      "product_id": "USB-64-A",
+      "name": "USB Kingston 64GB",
+      "category": "accessory",
+      "unit": "chiếc",
+      "list_price": 160000,
+      "attributes": {
+        "item_type": "usb",
+        "capacity_gb": 64,
+        "brand": "Kingston"
+      },
+      "substitutable": true,
+      "aliases": [
+        "USB 64GB"
+      ]
+    },
+    {
+      "product_id": "LABCOAT-M",
+      "name": "Áo blouse thí nghiệm size M",
+      "category": "accessory",
+      "unit": "chiếc",
+      "list_price": 150000,
+      "attributes": {
+        "item_type": "lab_coat",
+        "size": "M"
+      },
+      "substitutable": true,
+      "aliases": [
+        "áo blouse M",
+        "áo thí nghiệm size M"
+      ]
+    },
+    {
+      "product_id": "LABCOAT-L",
+      "name": "Áo blouse thí nghiệm size L",
+      "category": "accessory",
+      "unit": "chiếc",
+      "list_price": 150000,
+      "attributes": {
+        "item_type": "lab_coat",
+        "size": "L"
+      },
+      "substitutable": true,
+      "aliases": [
+        "áo blouse L",
+        "áo thí nghiệm size L"
+      ]
+    }
+  ]
+}
