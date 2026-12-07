@@ -228,7 +228,7 @@ class ReservationService:
                 {"res_id": reservation_id, "now": now},
             )
             if updated.rowcount == 1:
-                self._db.execute(
+                released = self._db.execute(
                     text(
                         """
                         UPDATE inventory
@@ -238,6 +238,10 @@ class ReservationService:
                     ),
                     {"pid": row["product_id"], "qty": int(row["quantity"]), "now": now},
                 )
+                if released.rowcount != 1:
+                    raise RuntimeError(
+                        f"Inventory invariant violation while expiring reservation {reservation_id}"
+                    )
             return True
         return False
 
