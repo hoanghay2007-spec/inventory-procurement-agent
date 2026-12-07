@@ -1,0 +1,200 @@
+"""Kiểm thử Reservation State Machine, Idempotency và Expiration (TV4)."""
+
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from src.inventory.database import get_db_session
+from src.reservation.exceptions import (
+    IdempotencyConflictError,
+    InsufficientStockError,
+    InvalidStateTransitionError,
+)
+from src.reservation.schemas import ReservationStatus
+from src.reservation.service import ReservationService
+
+
+def _reset_sku(product_id: str, on_hand: int, reserved: int) -> None:
+    """Đưa tồn kho của 1 SKU về trạng thái sạch trước mỗi test."""
+    with get_db_session() as db:
+        db.execute(
+            text("UPDATE inventory SET on_hand = :oh, reserved = :res WHERE product_id = :pid"),
+            {"oh": on_hand, "res": reserved, "pid": product_id},
+        )
+        db.commit()
+
+
+def test_reserve_and_fulfill_flow() -> None:
+    """HELD -> FULFILLED: tăng reserved rồi trừ cả on_hand và reserved."""
+    _reset_sku("PHY-LAB-02", on_hand=40, reserved=0)
+
+    with get_db_session() as db:
+        svc = ReservationService(db)
+        held = svc.reserve_stock("PHY-LAB-02", 10, idempotency_key=f"res-{uuid4().hex}")
+        assert held.status == ReservationStatus.HELD
+        assert held.inventory_snapshot.on_hand == 40
+        assert held.inventory_snapshot.reserved == 10
+        assert held.inventory_snapshot.available == 30
+
+        fulfilled = svc.fulfill_reservation(held.reservation_id, idempotency_key=f"ful-{uuid4().hex}")
+        assert fulfilled.status == ReservationStatus.FULFILLED
+        assert fulfilled.inventory_snapshot.on_hand == 30
+        assert fulfilled.inventory_snapshot.reserved == 0
+        assert fulfilled.inventory_snapshot.available == 30
+
+
+def test_reserve_and_cancel_flow() -> None:
+    """HELD -> CANCELLED: giải phóng reserved, giữ nguyên on_hand."""
+    _reset_sku("PHY-LAB-02", on_hand=40, reserved=0)
+
+    with get_db_session() as db:
+        svc = ReservationService(db)
+        held = svc.reserve_stock("PHY-LAB-02", 15, idempotency_key=f"res-{uuid4().hex}")
+        cancelled = svc.cancel_reservation(held.reservation_id, idempotency_key=f"can-{uuid4().hex}")
+
+        assert cancelled.status == ReservationStatus.CANCELLED
+        assert cancelled.inventory_snapshot.on_hand == 40
+        assert cancelled.inventory_snapshot.reserved == 0
+        assert cancelled.inventory_snapshot.available == 40
+
+
+def test_no_partial_reservation() -> None:
+    """Thiếu hàng phải báo INSUFFICIENT_STOCK và không trừ một phần."""
+    _reset_sku("PHY-LAB-02", on_hand=40, reserved=35)  # available = 5
+
+    with get_db_session() as db:
+        svc = ReservationService(db)
+        with pytest.raises(InsufficientStockError):
+            svc.reserve_stock("PHY-LAB-02", 10, idempotency_key=f"res-{uuid4().hex}")
+
+
+def test_idempotency_replay_and_conflict() -> None:
+    """Cùng key + cùng payload -> replay không tạo side-effect; khác payload -> CONFLICT."""
+    _reset_sku("PHY-LAB-02", on_hand=40, reserved=0)
+    key = f"idem-{uuid4().hex}"
+
+    with get_db_session() as db:
+        svc = ReservationService(db)
+        first = svc.reserve_stock("PHY-LAB-02", 10, idempotency_key=key)
+        replay = svc.reserve_stock("PHY-LAB-02", 10, idempotency_key=key)
+
+        assert replay.reservation_id == first.reservation_id
+        assert replay.inventory_snapshot.reserved == 10  # Không bị cộng thành 20
+
+        with pytest.raises(IdempotencyConflictError):
+            svc.reserve_stock("PHY-LAB-02", 12, idempotency_key=key)
+
+
+def test_cannot_double_fulfill_with_different_key() -> None:
+    """Không được fulfill 2 lần dù dùng Idempotency-Key mới."""
+    _reset_sku("PHY-LAB-02", on_hand=40, reserved=0)
+
+    with get_db_session() as db:
+        svc = ReservationService(db)
+        held = svc.reserve_stock("PHY-LAB-02", 5, idempotency_key=f"res-{uuid4().hex}")
+        svc.fulfill_reservation(held.reservation_id, idempotency_key=f"ful1-{uuid4().hex}")
+
+        with pytest.raises(InvalidStateTransitionError):
+            svc.fulfill_reservation(held.reservation_id, idempotency_key=f"ful2-{uuid4().hex}")
+
+
+def test_lazy_expiration_and_startup_sweep() -> None:
+    """Reservation quá hạn phải tự chuyển sang EXPIRED và giải phóng reserved."""
+    _reset_sku("PHY-LAB-02", on_hand=40, reserved=0)
+
+    with get_db_session() as db:
+        svc = ReservationService(db)
+        # Tạo reservation với TTL = -1 phút (đã quá hạn ngay lập tức)
+        held = svc.reserve_stock(
+            "PHY-LAB-02", 8, idempotency_key=f"exp-{uuid4().hex}", ttl_minutes=-1
+        )
+        checked = svc.get_reservation(held.reservation_id)
+        assert checked.status == ReservationStatus.EXPIRED
+        assert checked.inventory_snapshot.reserved == 0
+def test_reserve_stock_rollback_on_mid_transaction_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Giả lập lỗi xảy ra giữa transaction reserve_stock (sau khi UPDATE inventory và
+    INSERT reservations nhưng trước khi COMMIT).
+    Kỳ vọng: MySQL ROLLBACK toàn bộ -> inventory.reserved, reservations và processed_requests giữ nguyên.
+    """
+    sku = "PHY-LAB-02"
+    _reset_sku(sku, on_hand=40, reserved=0)
+    idem_key = f"rb-res-{uuid4().hex}"
+
+    with get_db_session() as db:
+        before_res_count = db.execute(
+            text("SELECT COUNT(*) FROM reservations WHERE product_id = :pid"),
+            {"pid": sku},
+        ).scalar_one()
+
+        svc = ReservationService(db)
+
+        def _fail_mid_tx(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("Simulated failure before COMMIT")
+
+        monkeypatch.setattr(svc, "_save_idempotency", _fail_mid_tx)
+
+        with pytest.raises(RuntimeError, match="Simulated failure before COMMIT"):
+            svc.reserve_stock(sku, 10, idempotency_key=idem_key)
+
+    # Mở session mới để xác minh dữ liệu thực tế trong MySQL không bị thay đổi
+    with get_db_session() as verify_db:
+        inv = verify_db.execute(
+            text("SELECT on_hand, reserved FROM inventory WHERE product_id = :pid"),
+            {"pid": sku},
+        ).mappings().one()
+        after_res_count = verify_db.execute(
+            text("SELECT COUNT(*) FROM reservations WHERE product_id = :pid"),
+            {"pid": sku},
+        ).scalar_one()
+        idem_exists = verify_db.execute(
+            text("SELECT COUNT(*) FROM processed_requests WHERE idempotency_key = :key"),
+            {"key": idem_key},
+        ).scalar_one()
+
+    assert inv["on_hand"] == 40
+    assert inv["reserved"] == 0
+    assert after_res_count == before_res_count
+    assert idem_exists == 0
+
+
+def test_fulfill_reservation_rollback_on_mid_transaction_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Giả lập lỗi xảy ra giữa transaction fulfill_reservation.
+    Kỳ vọng: Reservation vẫn giữ nguyên trạng thái HELD, on_hand và reserved không bị trừ.
+    """
+    sku = "PHY-LAB-02"
+    _reset_sku(sku, on_hand=40, reserved=0)
+
+    with get_db_session() as db:
+        svc = ReservationService(db)
+        held = svc.reserve_stock(sku, 10, idempotency_key=f"rb-setup-{uuid4().hex}")
+
+    ful_key = f"rb-ful-{uuid4().hex}"
+    with get_db_session() as db:
+        svc = ReservationService(db)
+
+        def _fail_mid_tx(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("Simulated failure during fulfill")
+
+        monkeypatch.setattr(svc, "_save_idempotency", _fail_mid_tx)
+
+        with pytest.raises(RuntimeError, match="Simulated failure during fulfill"):
+            svc.fulfill_reservation(held.reservation_id, idempotency_key=ful_key)
+
+    with get_db_session() as verify_db:
+        checked = ReservationService(verify_db).get_reservation(held.reservation_id)
+        idem_exists = verify_db.execute(
+            text("SELECT COUNT(*) FROM processed_requests WHERE idempotency_key = :key"),
+            {"key": ful_key},
+        ).scalar_one()
+
+    assert checked.status == ReservationStatus.HELD
+    assert checked.inventory_snapshot.on_hand == 40
+    assert checked.inventory_snapshot.reserved == 10
+    assert idem_exists == 0
