@@ -3,6 +3,12 @@ from __future__ import annotations
 import httpx
 import pytest
 
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
 from src.distributed.config import Settings
 from src.distributed.registry import RegistryClient, RegistryError
 
