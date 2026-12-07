@@ -36,6 +36,7 @@ class Settings:
         float(os.getenv("BROKER_RECONNECT_SECONDS", "3")), 0.1
     )
     max_retries: int = max(int(os.getenv("MAX_RETRIES", "2")), 0)
+    broker_worker_enabled: bool = os.getenv("BROKER_WORKER_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 
     @property
     def credentials(self) -> tuple[str, str]:
