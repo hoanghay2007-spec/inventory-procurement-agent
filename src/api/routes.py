@@ -5,7 +5,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from src.common.handler import dispatch_request
+from src.common.handler import dispatch_request as handle_request
 from src.common.observability import configure_logging, log_agent_request
 from src.common.schemas import AgentRequest, AgentResponse
 from src.distributed.config import settings
@@ -62,7 +62,7 @@ async def process_agent_message(
     else:
         try:
             result = await asyncio.to_thread(
-                dispatch_request,
+                handle_request,
                 request.payload.capability,
                 request.payload.input,
             )
