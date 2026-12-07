@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from src.common.handler import dispatch_request
+from src.common.handler import dispatch_request as handle_request
 from src.common.observability import configure_logging
 from src.common.schemas import AgentRequest, AgentResponse
 from src.distributed.broker import BrokerClient
@@ -126,7 +126,7 @@ class BrokerWorker:
                 raise ValueError("Message addressed to another Agent")
 
             result = await asyncio.to_thread(
-                dispatch_request,
+                handle_request,
                 request.payload.capability,
                 request.payload.input,
             )
