@@ -15,6 +15,8 @@ class JsonFormatter(logging.Formatter):
             "event": getattr(record, "event", record.getMessage()),
             "trace_id": getattr(record, "trace_id", None),
             "message_id": getattr(record, "message_id", None),
+            "conversation_id": getattr(record, "conversation_id", None),
+            "agent_id": getattr(record, "agent_id", None),
             "latency_ms": getattr(record, "latency_ms", None),
             "retry_count": getattr(record, "retry_count", 0),
             "error": getattr(record, "error", None),
