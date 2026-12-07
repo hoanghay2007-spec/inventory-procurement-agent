@@ -9,7 +9,7 @@ from src.inventory.database import get_db_session
 from src.reservation.exceptions import (
     IdempotencyConflictError,
     InsufficientStockError,
-    InvalidStateTransitionError,
+    InvalidReservationStateError, ReservationExpiredError,
 )
 from src.reservation.schemas import ReservationStatus
 from src.reservation.service import ReservationService
@@ -95,20 +95,22 @@ def test_cannot_double_fulfill_with_different_key() -> None:
         held = svc.reserve_stock("PHY-LAB-02", 5, idempotency_key=f"res-{uuid4().hex}")
         svc.fulfill_reservation(held.reservation_id, idempotency_key=f"ful1-{uuid4().hex}")
 
-        with pytest.raises(InvalidStateTransitionError):
+        with pytest.raises(InvalidReservationStateError):
             svc.fulfill_reservation(held.reservation_id, idempotency_key=f"ful2-{uuid4().hex}")
 
 
 def test_lazy_expiration_and_startup_sweep() -> None:
-    """Reservation quá hạn phải tự chuyển sang EXPIRED và giải phóng reserved."""
+    """Reservation quá hạn phải tự chuyển sang EXPIRED, giải phóng reserved và chặn fulfill."""
     _reset_sku("PHY-LAB-02", on_hand=40, reserved=0)
 
     with get_db_session() as db:
         svc = ReservationService(db)
-        # Tạo reservation với TTL = -1 phút (đã quá hạn ngay lập tức)
         held = svc.reserve_stock(
             "PHY-LAB-02", 8, idempotency_key=f"exp-{uuid4().hex}", ttl_minutes=-1
         )
+        with pytest.raises(ReservationExpiredError):
+            svc.fulfill_reservation(held.reservation_id, idempotency_key=f"ful-exp-{uuid4().hex}")
+
         checked = svc.get_reservation(held.reservation_id)
         assert checked.status == ReservationStatus.EXPIRED
         assert checked.inventory_snapshot.reserved == 0

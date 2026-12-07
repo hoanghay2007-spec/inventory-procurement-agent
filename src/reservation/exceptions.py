@@ -49,18 +49,29 @@ class ReservationNotFoundError(ReservationError):
         )
 
 
-class InvalidStateTransitionError(ReservationError):
-    """Chuyển trạng thái không hợp lệ (chỉ cho phép từ HELD)."""
+class InvalidReservationStateError(ReservationError):
+    """Trạng thái hiện tại không cho phép thực hiện thao tác (chỉ cho phép từ HELD)."""
 
     def __init__(self, reservation_id: str, current_status: str, target_status: str) -> None:
         super().__init__(
-            error_code="INVALID_STATE_TRANSITION",
+            error_code="INVALID_RESERVATION_STATE",
             message=f"Không thể chuyển {reservation_id} từ {current_status} sang {target_status}",
             details={
                 "reservation_id": reservation_id,
                 "current_status": current_status,
                 "target_status": target_status,
             },
+        )
+
+
+class ReservationExpiredError(ReservationError):
+    """Reservation đã hết hạn (EXPIRED), không thể fulfill hoặc cancel."""
+
+    def __init__(self, reservation_id: str) -> None:
+        super().__init__(
+            error_code="RESERVATION_EXPIRED",
+            message=f"Reservation {reservation_id} đã hết hạn (EXPIRED)",
+            details={"reservation_id": reservation_id, "current_status": "EXPIRED"},
         )
 
 

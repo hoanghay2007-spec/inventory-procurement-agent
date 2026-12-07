@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 from src.reservation.exceptions import (
     IdempotencyConflictError,
     InsufficientStockError,
-    InvalidStateTransitionError,
+    InvalidReservationStateError,
     ProductNotFoundError,
+    ReservationExpiredError,
     ReservationNotFoundError,
 )
 from src.reservation.schemas import (
@@ -376,11 +377,7 @@ class ReservationService:
                 was_expired = self._apply_lazy_expiration_if_needed(reservation_id, now)
                 if was_expired:
                     self._db.commit()
-                    raise InvalidStateTransitionError(
-                        reservation_id,
-                        ReservationStatus.EXPIRED.value,
-                        ReservationStatus.FULFILLED.value,
-                    )
+                    raise ReservationExpiredError(reservation_id)
 
                 row = (
                     self._db.execute(
@@ -400,8 +397,11 @@ class ReservationService:
                 if row is None:
                     raise ReservationNotFoundError(reservation_id)
 
+                if row["status"] == ReservationStatus.EXPIRED.value:
+                    raise ReservationExpiredError(reservation_id)
+
                 if row["status"] != ReservationStatus.HELD.value:
-                    raise InvalidStateTransitionError(
+                    raise InvalidReservationStateError(
                         reservation_id, str(row["status"]), ReservationStatus.FULFILLED.value
                     )
 
@@ -466,11 +466,7 @@ class ReservationService:
                 was_expired = self._apply_lazy_expiration_if_needed(reservation_id, now)
                 if was_expired:
                     self._db.commit()
-                    raise InvalidStateTransitionError(
-                        reservation_id,
-                        ReservationStatus.EXPIRED.value,
-                        ReservationStatus.CANCELLED.value,
-                    )
+                    raise ReservationExpiredError(reservation_id)
 
                 row = (
                     self._db.execute(
@@ -490,8 +486,11 @@ class ReservationService:
                 if row is None:
                     raise ReservationNotFoundError(reservation_id)
 
+                if row["status"] == ReservationStatus.EXPIRED.value:
+                    raise ReservationExpiredError(reservation_id)
+
                 if row["status"] != ReservationStatus.HELD.value:
-                    raise InvalidStateTransitionError(
+                    raise InvalidReservationStateError(
                         reservation_id, str(row["status"]), ReservationStatus.CANCELLED.value
                     )
 

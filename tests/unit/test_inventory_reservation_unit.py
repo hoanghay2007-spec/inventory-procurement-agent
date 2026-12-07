@@ -12,7 +12,7 @@ from src.inventory.schemas import AvailabilityResult
 from src.reservation.exceptions import (
     IdempotencyConflictError,
     InsufficientStockError,
-    InvalidStateTransitionError,
+    InvalidReservationStateError, ReservationExpiredError,
     ProductNotFoundError,
     ReservationNotFoundError,
 )
@@ -141,11 +141,15 @@ def test_reservation_exceptions_error_codes_and_details() -> None:
     e3 = ReservationNotFoundError("res-404")
     assert e3.error_code == "RESERVATION_NOT_FOUND"
 
-    e4 = InvalidStateTransitionError("res-001", "FULFILLED", "CANCELLED")
-    assert e4.error_code == "INVALID_STATE_TRANSITION"
+    e4 = InvalidReservationStateError("res-001", "FULFILLED", "CANCELLED")
+    assert e4.error_code == "INVALID_RESERVATION_STATE"
     assert e4.details["current_status"] == "FULFILLED"
     assert e4.details["target_status"] == "CANCELLED"
 
-    e5 = IdempotencyConflictError("key-dup")
-    assert e5.error_code == "IDEMPOTENCY_CONFLICT"
-    assert e5.details["idempotency_key"] == "key-dup"
+    e5 = ReservationExpiredError("res-002")
+    assert e5.error_code == "RESERVATION_EXPIRED"
+    assert e5.details["current_status"] == "EXPIRED"
+
+    e6 = IdempotencyConflictError("key-dup")
+    assert e6.error_code == "IDEMPOTENCY_CONFLICT"
+    assert e6.details["idempotency_key"] == "key-dup"
