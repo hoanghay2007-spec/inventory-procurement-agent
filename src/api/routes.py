@@ -113,5 +113,7 @@ async def process_agent_message(
         operation=request.payload.capability,
         agent_path=f"{request.from_}->{AGENT_ID}",
         http_status=http_status,
+        conversation_id=request.conversation_id,
+        agent_id=AGENT_ID,
     )
     return response
