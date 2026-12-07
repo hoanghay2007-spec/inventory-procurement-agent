@@ -1,0 +1,76 @@
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Any
+
+
+class JsonFormatter(logging.Formatter):
+    """Chuyển LogRecord thành một dòng JSON."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        log_data: dict[str, Any] = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "event": getattr(record, "event", record.getMessage()),
+            "trace_id": getattr(record, "trace_id", None),
+            "message_id": getattr(record, "message_id", None),
+            "conversation_id": getattr(record, "conversation_id", None),
+            "agent_id": getattr(record, "agent_id", None),
+            "latency_ms": getattr(record, "latency_ms", None),
+            "retry_count": getattr(record, "retry_count", 0),
+            "error": getattr(record, "error", None),
+            "operation": getattr(record, "operation", None),
+            "agent_path": getattr(record, "agent_path", None),
+            "http_status": getattr(record, "http_status", None),
+        }
+        return json.dumps(log_data, ensure_ascii=False)
+
+
+def configure_logging() -> logging.Logger:
+    """Cấu hình logger riêng cho Inventory Agent."""
+    logger = logging.getLogger("inventory_agent")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+    # Tránh tạo nhiều handler khi module được import/reload.
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(JsonFormatter())
+        logger.addHandler(handler)
+
+    return logger
+
+
+def log_agent_request(
+    logger: logging.Logger,
+    *,
+    trace_id: str,
+    message_id: str,
+    latency_ms: float,
+    operation: str,
+    agent_path: str,
+    http_status: int,
+    error: str | None = None,
+    retry_count: int = 0,
+    conversation_id: str | None = None,
+    agent_id: str | None = None,
+) -> None:
+    """Ghi log kết quả xử lý một request của Agent."""
+    logger.log(
+        logging.WARNING if error else logging.INFO,
+        "agent_request_completed",
+        extra={
+            "event": "agent_request_completed",
+            "trace_id": trace_id,
+            "message_id": message_id,
+            "conversation_id": conversation_id,
+            "agent_id": agent_id,
+            "latency_ms": latency_ms,
+            "retry_count": retry_count,
+            "error": error,
+            "operation": operation,
+            "agent_path": agent_path,
+            "http_status": http_status,
+        },
+    )
