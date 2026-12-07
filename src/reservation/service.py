@@ -590,7 +590,7 @@ class ReservationService:
                     {"res_id": row["reservation_id"], "now": now},
                 )
                 if updated.rowcount == 1:
-                    self._db.execute(
+                    released = self._db.execute(
                         text(
                             """
                             UPDATE inventory
@@ -600,6 +600,10 @@ class ReservationService:
                         ),
                         {"pid": row["product_id"], "qty": int(row["quantity"]), "now": now},
                     )
+                    if released.rowcount != 1:
+                        raise RuntimeError(
+                            f"Inventory invariant violation while expiring reservation {row['reservation_id']}"
+                        )
                     expired_count += 1
 
             self._db.commit()
