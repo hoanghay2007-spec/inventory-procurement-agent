@@ -157,6 +157,8 @@ class BrokerWorker:
                     "event": "broker_message_processed",
                     "trace_id": trace_id,
                     "message_id": message_id,
+                    "conversation_id": request.conversation_id,
+                    "agent_id": self.config.agent_id,
                     "latency_ms": round(
                         (perf_counter() - started) * 1000, 2
                     ),
