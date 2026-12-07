@@ -301,13 +301,57 @@ External Agent
 - Network call phải có timeout.
 - Xử lý Agent Unavailable theo Error Model.
 
-### 8.3. Registry API
+### 8.3. Registry API v1.0 đã được hướng dẫn công bố
 
-Registry Guide cung cấp Dashboard và hướng dẫn Discovery, nhưng các endpoint API chi tiết có thể phụ thuộc phiên bản Registry đang triển khai.
+Base URL mặc định:
 
-Không tự tạo endpoint register, heartbeat, unregister hoặc discovery nếu chưa đối chiếu Registry API Contract hiện hành.
+```text
+https://103-180-134-53.sslip.io
+```
 
-TV3 cần xác nhận endpoint và payload chính thức trước khi đưa vào cấu hình implementation.
+Health:
+
+```http
+GET /v1/health
+```
+
+Discovery theo capability (không cần Join Token hoặc ownership credential):
+
+```http
+GET /v1/agents?capability={capability}
+```
+
+Response được hướng dẫn sử dụng như danh sách Provider, với các field tối thiểu cần đọc là `agent_id`, `status`, `endpoint`. Không có kết quả phù hợp thì trả mảng rỗng `[]`.
+
+Tra cứu trạng thái Agent:
+
+```http
+GET /v1/agents/{agent_id}/status
+```
+
+Các field trạng thái được tài liệu nêu gồm `agent_id`, `status`, `last_heartbeat`, `lease_expires_at`.
+
+Ví dụ:
+
+```bash
+curl "https://103-180-134-53.sslip.io/v1/agents?capability=check_availability"
+curl "https://103-180-134-53.sslip.io/v1/agents/team_x_inventory/status"
+```
+
+Quy tắc triển khai:
+- Chỉ gọi GET công khai cho Discovery/Status; không gửi Join Token hoặc ownership credential từ Client.
+- Parse response có kiểm tra kiểu dữ liệu; response sai schema phải báo Registry protocol error, không được âm thầm chọn endpoint.
+- Chỉ chọn Provider có status `ONLINE` và capability khớp yêu cầu.
+- Không hard-code business endpoint; lấy endpoint từ Agent Card trả về.
+- Discovery trả rỗng là kết quả hợp lệ, không phải lỗi transport.
+- Dùng timeout hữu hạn. Registry unavailable phải được phân biệt với không có Provider.
+- Status/heartbeat chỉ là snapshot; endpoint vẫn có thể unreachable sau discovery.
+
+### 8.4. Registration và Lifecycle qua Companion
+
+Hướng dẫn Registry quy định đăng ký Agent qua Dashboard, tải JSON + ownership credential và chạy Registry Lifecycle Companion. Companion kiểm tra Health URL, duy trì heartbeat, re-register khi Agent khởi động lại và unregister best-effort khi dừng.
+
+TV3 tích hợp quy trình vận hành này bằng Companion Kit chính thức; không tự tạo endpoint registration/heartbeat/unregister, không chạy song song hai lifecycle manager cho cùng Agent ID. File JSON và credential đặt ngoài Git.
 
 ## 9. Registry Failure Handling
 
