@@ -1,7 +1,6 @@
 
 import logging
 import asyncio
-import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -25,7 +24,7 @@ async def lifespan(app: FastAPI):
     broker_client = None
 
     try:
-        if os.getenv("BROKER_WORKER_ENABLED", "false").lower() == "true":
+        if settings.broker_worker_enabled:
             token_client = IdentityTokenClient(settings)
             await token_client.start()
 
