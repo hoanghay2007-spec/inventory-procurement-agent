@@ -1,0 +1,131 @@
+{
+  "version": "1.0",
+  "description": "Substitution rules theo category. Hard = bắt buộc thỏa; soft = chỉ dùng để xếp hạng. Owner: TV2.",
+  "rules": {
+    "lab_manual": {
+      "allowed": false,
+      "note": "PHY-LAB-01/02/03 là 3 SKU độc lập, không thay thế cho nhau."
+    },
+    "textbook": {
+      "allowed": true,
+      "hard": [
+        {
+          "attribute": "course_code",
+          "op": "eq"
+        }
+      ],
+      "soft": [
+        {
+          "attribute": "edition_year",
+          "prefer": "higher"
+        },
+        {
+          "attribute": "list_price",
+          "prefer": "closer"
+        }
+      ]
+    },
+    "reference_book": {
+      "allowed": true,
+      "hard": [
+        {
+          "attribute": "course_code",
+          "op": "eq"
+        }
+      ],
+      "soft": [
+        {
+          "attribute": "edition_year",
+          "prefer": "higher"
+        },
+        {
+          "attribute": "list_price",
+          "prefer": "closer"
+        }
+      ]
+    },
+    "calculator": {
+      "allowed": true,
+      "hard": [
+        {
+          "attribute": "calculator_type",
+          "op": "eq"
+        },
+        {
+          "attribute": "exam_approved",
+          "op": "eq"
+        }
+      ],
+      "soft": [
+        {
+          "attribute": "brand",
+          "prefer": "same"
+        },
+        {
+          "attribute": "list_price",
+          "prefer": "closer"
+        }
+      ]
+    },
+    "stationery": {
+      "allowed": true,
+      "hard": [
+        {
+          "attribute": "item_type",
+          "op": "eq"
+        },
+        {
+          "attribute": "ink_color",
+          "op": "eq"
+        },
+        {
+          "attribute": "paper_size",
+          "op": "eq"
+        }
+      ],
+      "soft": [
+        {
+          "attribute": "brand",
+          "prefer": "same"
+        },
+        {
+          "attribute": "list_price",
+          "prefer": "closer"
+        }
+      ]
+    },
+    "accessory": {
+      "allowed": true,
+      "hard": [
+        {
+          "attribute": "item_type",
+          "op": "eq"
+        },
+        {
+          "attribute": "size",
+          "op": "eq"
+        },
+        {
+          "attribute": "capacity_gb",
+          "op": "gte"
+        }
+      ],
+      "soft": [
+        {
+          "attribute": "brand",
+          "prefer": "same"
+        },
+        {
+          "attribute": "list_price",
+          "prefer": "closer"
+        }
+      ]
+    }
+  },
+  "notes": [
+    "Hard constraint chỉ áp dụng khi sản phẩm gốc có thuộc tính đó.",
+    "op eq: thuộc tính phải bằng; op gte: sản phẩm thay thế phải >= sản phẩm gốc.",
+    "Khác category thì không bao giờ thay thế.",
+    "Chỉ đề xuất, không tự reserve (business-flow 3.5)."
+  ]
+}
