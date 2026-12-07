@@ -70,6 +70,9 @@ Không sử dụng nguyên giá trị placeholder trong môi trường tích h�
 
 ## 3. Capability Contract
 
+At the current TV3 integration stage, the shared dispatcher recognizes the capability names below and returns an explicit `MOCK` result until TV2/TV4 handlers are registered. Recognition by the dispatcher is not evidence that the business capability is implemented or production-ready. Agent Card publication must therefore be limited to capabilities verified as available in the running deployment.
+
+
 Các capability dự kiến của Inventory Agent:
 
 | Capability | Chức năng | Business Owner |
