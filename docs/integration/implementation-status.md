@@ -18,9 +18,11 @@ This document separates implemented TV3 code from integrations that cannot be co
 
 ### Registry Discovery and lifecycle
 
-TV3 owns Registry registration, lookup by capability, status and endpoint resolution. The Registry guide available to this project documents Dashboard registration and Companion lifecycle, but does not provide a stable HTTP API request/response contract for a custom Registry client. Therefore this branch does not invent Registry endpoints or payloads and does not claim programmatic discovery is implemented.
-
-Required next step: integrate the official Registry Companion/SDK or the current Registry API contract supplied by Registry Infra. Keep ownership credential/configuration outside Git. Do not implement a replacement heartbeat service.
+- Implemented a public read-only Registry v1 client: `GET /v1/agents?capability=...` and `GET /v1/agents/{agent_id}/status`.
+- Discovery requires no Join Token or ownership credential. It validates the response schema, returns an empty list for no match, filters non-ONLINE providers, and distinguishes Registry/network failures from no providers.
+- Registry registration, re-registration and heartbeat are performed by the official Registry Dashboard + Lifecycle Companion workflow. TV3 must provision the Agent Card and run exactly one Companion/lifecycle manager for the Agent ID; no custom heartbeat implementation is added.
+- Keep the Dashboard JSON and ownership credential outside Git. The Companion checks the local Health URL and maintains the Registry lease.
+- The default Registry base URL is configurable with `REGISTRY_URL`.
 
 ### Identity deployment configuration
 
@@ -38,4 +40,4 @@ The worker sends the response before ACK, as required by the Broker contract. If
 
 - Broker Pull response messages require an injected response handler. Without one, they remain unacknowledged rather than being silently discarded.
 - A Broker `failed` ACK and unacknowledged-message redelivery behavior must follow the deployed Broker policy.
-- Registry availability and stale Agent Cards must be handled by the future Registry client; discovery does not guarantee the remote endpoint remains reachable.
+- Registry availability and stale Agent Cards remain runtime risks; discovery does not guarantee the remote endpoint remains reachable. The caller must still use bounded HTTP timeouts and handle provider unavailability.
