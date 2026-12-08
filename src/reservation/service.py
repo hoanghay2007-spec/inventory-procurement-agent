@@ -89,6 +89,11 @@ class ReservationService:
                     time.sleep(random.uniform(0.01, 0.05) * (attempt + 1))
                     continue
                 raise
+            except Exception:
+                # Một transaction có thể đã được rollback bởi tầng xử lý bên trong;
+                # rollback lần nữa là an toàn và tránh Session còn transaction dang dở.
+                self._db.rollback()
+                raise
         raise RuntimeError("Không thể hoàn tất transaction sau số lần retry deadlock tối đa")
 
     def _check_idempotency(
@@ -228,7 +233,7 @@ class ReservationService:
                 {"res_id": reservation_id, "now": now},
             )
             if updated.rowcount == 1:
-                self._db.execute(
+                released = self._db.execute(
                     text(
                         """
                         UPDATE inventory
@@ -238,6 +243,10 @@ class ReservationService:
                     ),
                     {"pid": row["product_id"], "qty": int(row["quantity"]), "now": now},
                 )
+                if released.rowcount != 1:
+                    raise RuntimeError(
+                        f"Inventory invariant violation while expiring reservation {reservation_id}"
+                    )
             return True
         return False
 
@@ -262,6 +271,8 @@ class ReservationService:
             operation, {"product_id": product_id, "quantity": quantity}
         )
         effective_ttl = self._ttl_minutes if ttl_minutes is None else ttl_minutes
+        if effective_ttl <= 0:
+            raise ValueError("ttl_minutes phải là số nguyên dương")
 
         def _execute() -> ReservationResult:
             try:
@@ -579,7 +590,7 @@ class ReservationService:
                     {"res_id": row["reservation_id"], "now": now},
                 )
                 if updated.rowcount == 1:
-                    self._db.execute(
+                    released = self._db.execute(
                         text(
                             """
                             UPDATE inventory
@@ -589,6 +600,10 @@ class ReservationService:
                         ),
                         {"pid": row["product_id"], "qty": int(row["quantity"]), "now": now},
                     )
+                    if released.rowcount != 1:
+                        raise RuntimeError(
+                            f"Inventory invariant violation while expiring reservation {row['reservation_id']}"
+                        )
                     expired_count += 1
 
             self._db.commit()

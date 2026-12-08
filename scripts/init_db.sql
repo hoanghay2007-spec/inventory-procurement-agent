@@ -71,21 +71,7 @@ CREATE TABLE IF NOT EXISTS processed_requests (
     INDEX idx_processed_operation_created (operation, created_at)
 ) ENGINE=InnoDB;
 
--- 5. Bảng KnowledgeItem (BẢN ĐỀ XUẤT - Chờ TV2 xác nhận schema cuối cùng)
-CREATE TABLE IF NOT EXISTS knowledge_items (
-    knowledge_id VARCHAR(64)  NOT NULL,
-    content      JSON         NOT NULL,
-    source_agent VARCHAR(128) NOT NULL,
-    provenance   VARCHAR(255) NULL,
-    version      VARCHAR(64)  NOT NULL,
-    timestamp    DATETIME(6)  NOT NULL,
-    ttl_seconds  INT          NOT NULL,
-    confidence   DECIMAL(5,4) NULL,
-    status       VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
-    created_at   DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    updated_at   DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-    PRIMARY KEY (knowledge_id),
-    CONSTRAINT chk_knowledge_ttl
-        CHECK (ttl_seconds >= 0),
-    INDEX idx_knowledge_source_status (source_agent, status)
-) ENGINE=InnoDB;
+-- KnowledgeItem persistence is intentionally not created here.
+-- TV2 owns Knowledge semantics/schema and has not finalized the field
+-- types, TTL unit, status enum or identifier strategy. TV4 must add the
+-- table only after the TV2/TV4 Knowledge Item Contract is approved.

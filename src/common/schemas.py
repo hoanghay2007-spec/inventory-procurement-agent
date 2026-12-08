@@ -1,0 +1,40 @@
+﻿from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class MessagePayload(BaseModel):
+    capability: str = Field(min_length=1)
+    input: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRequest(BaseModel):
+    message_id: str = Field(min_length=1)
+    conversation_id: str = Field(min_length=1)
+    trace_id: str = Field(min_length=1)
+    from_: str = Field(alias="from", min_length=1)
+    to: str = Field(min_length=1)
+    type: Literal["request"]
+    payload: MessagePayload
+
+    model_config = {
+        "populate_by_name": True,
+        "str_strip_whitespace": True,
+    }
+
+
+class AgentResponse(BaseModel):
+    message_id: str
+    conversation_id: str
+    trace_id: str
+    reply_to: str
+    from_: str = Field(alias="from")
+    to: str
+    type: Literal["response"] = "response"
+    status: Literal["SUCCESS", "PARTIAL", "ERROR"]
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+    model_config = {
+        "populate_by_name": True,
+        "str_strip_whitespace": True,
+    }

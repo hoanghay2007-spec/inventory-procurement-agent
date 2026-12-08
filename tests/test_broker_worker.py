@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from src.distributed import worker as worker_module
+from src.distributed.config import Settings
+from src.distributed.worker import BrokerWorker
+
+
+@pytest.fixture
+def config() -> Settings:
+    return Settings(
+        agent_id="inventory-agent",
+        broker_url="https://broker.example",
+        broker_reconnect_seconds=0.1,
+    )
+
+
+@pytest.fixture
+def broker():
+    client = AsyncMock()
+    client.send = AsyncMock()
+    client.ack = AsyncMock()
+    client.receive = AsyncMock(return_value=[])
+    return client
+
+
+def request_message(**overrides):
+    message = {
+        "message_id": "msg-001",
+        "conversation_id": "conv-001",
+        "trace_id": "trace-001",
+        "from": "procurement-agent",
+        "to": "inventory-agent",
+        "type": "request",
+        "payload": {
+            "capability": "search_product",
+            "input": {"sku": "SKU-001"},
+        },
+    }
+    message.update(overrides)
+    return message
+
+
+@pytest.mark.anyio
+async def test_valid_request_sends_response_then_acks_success(
+    broker, config, monkeypatch
+):
+    result = {"capability": "search_product", "result": "MOCK"}
+    handler = Mock(return_value=result)
+    monkeypatch.setattr(worker_module, "handle_request", handler)
+
+    worker = BrokerWorker(broker=broker, config=config)
+    await worker._process(request_message())
+
+    handler.assert_called_once_with(
+        "search_product", {"sku": "SKU-001"}
+    )
+    broker.send.assert_awaited_once()
+    send_args = broker.send.await_args.kwargs
+
+    assert send_args["to"] == "procurement-agent"
+    assert send_args["message_type"] == "response"
+    assert send_args["trace_id"] == "trace-001"
+
+    response = send_args["payload"]
+    assert response["type"] == "response"
+    assert response["message_id"]
+    assert response["conversation_id"] == "conv-001"
+    assert response["trace_id"] == "trace-001"
+    assert response["reply_to"] == "msg-001"
+    assert response["from"] == "inventory-agent"
+    assert response["to"] == "procurement-agent"
+    assert response["status"] == "SUCCESS"
+    assert response["payload"] == result
+
+    broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
+async def test_unsupported_capability_is_failed_acked(
+    broker, config
+):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(
+        request_message(
+            payload={
+                "capability": "delete_everything",
+                "input": {},
+            }
+        )
+    )
+
+    broker.send.assert_not_awaited()
+    broker.ack.assert_awaited_once_with("msg-001", "failed")
+
+
+@pytest.mark.anyio
+async def test_invalid_request_schema_is_failed_acked(broker, config):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(
+        request_message(payload={"input": {}})
+    )
+
+    broker.send.assert_not_awaited()
+    broker.ack.assert_awaited_once_with("msg-001", "failed")
+
+
+@pytest.mark.anyio
+async def test_message_for_another_agent_is_failed_acked(
+    broker, config
+):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(request_message(to="another-agent"))
+
+    broker.send.assert_not_awaited()
+    broker.ack.assert_awaited_once_with("msg-001", "failed")
+
+
+@pytest.mark.anyio
+async def test_send_failure_does_not_ack_message(
+    broker, config, monkeypatch
+):
+    monkeypatch.setattr(
+        worker_module,
+        "handle_request",
+        lambda capability, data: {"result": "MOCK"},
+    )
+    broker.send.side_effect = RuntimeError("temporary broker failure")
+
+    worker = BrokerWorker(broker=broker, config=config)
+    await worker._process(request_message())
+
+    broker.send.assert_awaited_once()
+    broker.ack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_response_message_calls_response_handler_then_acks(
+    broker, config
+):
+    response_handler = AsyncMock()
+    worker = BrokerWorker(
+        broker=broker,
+        config=config,
+        response_handler=response_handler,
+    )
+    message = {
+        "message_id": "response-001",
+        "trace_id": "trace-001",
+        "type": "response",
+        "payload": {"status": "SUCCESS"},
+    }
+
+    await worker._process(message)
+
+    response_handler.assert_called_once_with(message)
+    broker.send.assert_not_awaited()
+    broker.ack.assert_awaited_once_with("response-001", "success")
+
+
+@pytest.mark.anyio
+async def test_response_without_handler_is_not_acked(broker, config):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(
+        {
+            "message_id": "response-001",
+            "type": "response",
+            "payload": {},
+        }
+    )
+
+    broker.send.assert_not_awaited()
+    broker.ack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_message_without_message_id_cannot_be_acked(
+    broker, config
+):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(
+        {
+            "type": "request",
+            "from": "procurement-agent",
+            "to": "inventory-agent",
+            "payload": {
+                "capability": "search_product",
+                "input": {},
+            },
+        }
+    )
+
+    broker.send.assert_not_awaited()
+    broker.ack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_handler_failure_is_failed_acked(
+    broker, config, monkeypatch
+):
+    def failing_handler(capability, data):
+        raise ValueError("unsupported capability")
+
+    monkeypatch.setattr(
+        worker_module, "handle_request", failing_handler
+    )
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(request_message())
+
+    broker.send.assert_not_awaited()
+    broker.ack.assert_awaited_once_with("msg-001", "failed")
+
+
+@pytest.mark.anyio
+async def test_ack_failure_after_response_send_does_not_resend_response(
+    broker, config, monkeypatch
+):
+    monkeypatch.setattr(
+        worker_module,
+        "handle_request",
+        lambda capability, data: {"result": "MOCK"},
+    )
+    broker.ack.side_effect = RuntimeError("ACK unavailable")
+
+    worker = BrokerWorker(broker=broker, config=config)
+    await worker._process(request_message())
+
+    broker.send.assert_awaited_once()
+    broker.ack.assert_awaited_once_with("msg-001", "success")
