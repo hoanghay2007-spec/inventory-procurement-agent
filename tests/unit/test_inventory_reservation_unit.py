@@ -153,3 +153,28 @@ def test_reservation_exceptions_error_codes_and_details() -> None:
     e6 = IdempotencyConflictError("key-dup")
     assert e6.error_code == "IDEMPOTENCY_CONFLICT"
     assert e6.details["idempotency_key"] == "key-dup"
+
+def test_idempotency_key_normalization_and_length_guard() -> None:
+    """P1.1: Chặn key rỗng sau trim và key dài quá 128 ký tự."""
+    svc = ReservationService(db=cast(Session, None))
+
+    with pytest.raises(ValueError, match="128"):
+        svc.reserve_stock("PHY-LAB-01", 1, idempotency_key="k" * 129)
+
+    with pytest.raises(ValueError, match="quantity"):
+        svc.reserve_stock("PHY-LAB-01", True, idempotency_key="key-bool")  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="ttl_minutes"):
+        svc.reserve_stock("PHY-LAB-01", 1, idempotency_key="key-ttl", ttl_minutes=0)
+
+
+def test_inventory_search_validation_and_like_escaping() -> None:
+    """P2.1 & P2.2: Chặn limit không hợp lệ và escape wildcard SQL LIKE."""
+    from src.inventory.service import InventoryService, _escape_like_literal
+
+    assert _escape_like_literal("100%_test\\x") == "100\\%\\_test\\\\x"
+
+    inv_svc = InventoryService(db=cast(Session, None))
+    for bad_limit in (0, -5, 101, True, "10"):
+        with pytest.raises(ValueError, match="limit"):
+            inv_svc.search_products("abc", limit=bad_limit)  # type: ignore[arg-type]

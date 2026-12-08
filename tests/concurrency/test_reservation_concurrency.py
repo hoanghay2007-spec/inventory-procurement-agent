@@ -4,7 +4,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import uuid4
-
+from tests.integration._tv4_test_utils import isolated_test_sku
 import pytest
 from dotenv import load_dotenv
 from sqlalchemy import text
@@ -182,3 +182,117 @@ def test_startup_sweep_expires_overdue_reservations_after_restart() -> None:
     assert inv["on_hand"] == 50
     assert inv["reserved"] == 5
     assert active_check.status == ReservationStatus.HELD
+
+def test_concurrent_fulfill_and_cancel_same_reservation() -> None:
+    """P1.6 #6: Fulfill và Cancel đồng thời trên cùng 1 reservation -> đúng 1 thao tác thắng."""
+    from src.reservation.exceptions import InvalidReservationStateError
+
+    with isolated_test_sku(on_hand=30, reserved=0) as sku:
+        with get_db_session() as db:
+            held = ReservationService(db).reserve_stock(
+                sku, 10, idempotency_key=f"fc-setup-{uuid4().hex}"
+            )
+
+        barrier = Barrier(2)
+
+        def _do_fulfill() -> str:
+            barrier.wait()
+            with get_db_session() as db:
+                try:
+                    ReservationService(db).fulfill_reservation(
+                        held.reservation_id, idempotency_key=f"fc-ful-{uuid4().hex}"
+                    )
+                    return "FULFILLED"
+                except InvalidReservationStateError:
+                    return "CONFLICT"
+
+        def _do_cancel() -> str:
+            barrier.wait()
+            with get_db_session() as db:
+                try:
+                    ReservationService(db).cancel_reservation(
+                        held.reservation_id, idempotency_key=f"fc-can-{uuid4().hex}"
+                    )
+                    return "CANCELLED"
+                except InvalidReservationStateError:
+                    return "CONFLICT"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            f_ful = executor.submit(_do_fulfill)
+            f_can = executor.submit(_do_cancel)
+            outcomes = [f_ful.result(), f_can.result()]
+
+        assert outcomes.count("CONFLICT") == 1
+        winner = "FULFILLED" if "FULFILLED" in outcomes else "CANCELLED"
+
+        with get_db_session() as db:
+            inv = db.execute(
+                text("SELECT on_hand, reserved FROM inventory WHERE product_id = :pid"),
+                {"pid": sku},
+            ).mappings().one()
+            checked = ReservationService(db).get_reservation(held.reservation_id)
+
+        assert inv["reserved"] == 0
+        if winner == "FULFILLED":
+            assert checked.status == ReservationStatus.FULFILLED
+            assert inv["on_hand"] == 20
+        else:
+            assert checked.status == ReservationStatus.CANCELLED
+            assert inv["on_hand"] == 30
+
+
+def test_concurrent_reserve_and_expiration_sweep_no_double_release() -> None:
+    """P1.6 #7: Reserve mới và Expiration Sweep chạy đồng thời trên cùng SKU."""
+    with isolated_test_sku(on_hand=20, reserved=0) as sku:
+        with get_db_session() as db:
+            svc = ReservationService(db)
+            r1 = svc.reserve_stock(sku, 10, idempotency_key=f"re-exp1-{uuid4().hex}")
+            r2 = svc.reserve_stock(sku, 10, idempotency_key=f"re-exp2-{uuid4().hex}")
+            db.execute(
+                text(
+                    "UPDATE reservations SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE "
+                    "WHERE reservation_id IN (:id1, :id2)"
+                ),
+                {"id1": r1.reservation_id, "id2": r2.reservation_id},
+            )
+            db.commit()
+
+        barrier = Barrier(4)
+
+        def _run_sweep() -> int:
+            barrier.wait()
+            with get_db_session() as db:
+                return ReservationService(db).expire_overdue_reservations(batch_size=10)
+
+        def _run_reserve(idx: int) -> str:
+            barrier.wait()
+            with get_db_session() as db:
+                try:
+                    ReservationService(db).reserve_stock(
+                        sku, 5, idempotency_key=f"re-new-{idx}-{uuid4().hex}"
+                    )
+                    return "SUCCESS"
+                except InsufficientStockError:
+                    return "INSUFFICIENT"
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            f_s1 = executor.submit(_run_sweep)
+            f_s2 = executor.submit(_run_sweep)
+            f_r1 = executor.submit(_run_reserve, 1)
+            f_r2 = executor.submit(_run_reserve, 2)
+            total_expired = f_s1.result() + f_s2.result()
+            res_outcomes = [f_r1.result(), f_r2.result()]
+
+        # 2 bản ghi hết hạn chỉ được giải phóng đúng 2 lần tổng cộng (không double-release)
+        assert total_expired == 2
+        succeeded = res_outcomes.count("SUCCESS")
+
+        with get_db_session() as db:
+            inv = db.execute(
+                text("SELECT on_hand, reserved FROM inventory WHERE product_id = :pid"),
+                {"pid": sku},
+            ).mappings().one()
+
+        assert inv["on_hand"] == 20
+        assert inv["reserved"] == succeeded * 5
+        assert 0 <= inv["reserved"] <= inv["on_hand"]

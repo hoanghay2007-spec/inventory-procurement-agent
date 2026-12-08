@@ -1,7 +1,9 @@
 """Kiểm thử Reservation State Machine, Idempotency và Expiration (TV4)."""
 
 from uuid import uuid4
-
+from sqlalchemy.exc import IntegrityError
+from src.inventory.service import InventoryDataIntegrityError
+from tests.integration._tv4_test_utils import isolated_test_sku
 import pytest
 import os
 from dotenv import load_dotenv
@@ -218,3 +220,153 @@ def test_fulfill_reservation_rollback_on_mid_transaction_error(
     assert checked.inventory_snapshot.on_hand == 40
     assert checked.inventory_snapshot.reserved == 10
     assert idem_exists == 0
+
+def test_missing_inventory_record_raises_data_integrity_error() -> None:
+    """P0.4: Product tồn tại nhưng thiếu dòng inventory không được báo ProductNotFoundError."""
+    from src.inventory.service import InventoryService
+
+    with isolated_test_sku(with_inventory=False) as sku:
+        with get_db_session() as db:
+            inv_svc = InventoryService(db)
+            with pytest.raises(InventoryDataIntegrityError):
+                inv_svc.check_availability(sku, 5)
+
+            res_svc = ReservationService(db)
+            with pytest.raises(InventoryDataIntegrityError):
+                res_svc.reserve_stock(sku, 5, idempotency_key=f"no-inv-{uuid4().hex}")
+
+
+def test_fulfill_rollback_when_inventory_update_rowcount_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1.6 #1: UPDATE inventory có rowcount = 0 khi fulfill phải rollback cả status HELD."""
+    with isolated_test_sku(on_hand=20, reserved=0) as sku:
+        with get_db_session() as db:
+            held = ReservationService(db).reserve_stock(
+                sku, 5, idempotency_key=f"f0-setup-{uuid4().hex}"
+            )
+
+        with get_db_session() as db:
+            real_execute = db.execute
+
+            class _ZeroResult:
+                rowcount = 0
+
+            def _fake_execute(stmt, *args, **kwargs):
+                if "UPDATE inventory" in str(stmt):
+                    return _ZeroResult()
+                return real_execute(stmt, *args, **kwargs)
+
+            monkeypatch.setattr(db, "execute", _fake_execute)
+            with pytest.raises(RuntimeError, match="Inventory invariant violation"):
+                ReservationService(db).fulfill_reservation(
+                    held.reservation_id, idempotency_key=f"f0-ful-{uuid4().hex}"
+                )
+
+        with get_db_session() as verify_db:
+            checked = ReservationService(verify_db).get_reservation(held.reservation_id)
+            assert checked.status == ReservationStatus.HELD
+            assert checked.inventory_snapshot.on_hand == 20
+            assert checked.inventory_snapshot.reserved == 5
+
+
+def test_cancel_rollback_when_inventory_update_rowcount_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1.6 #2: UPDATE inventory có rowcount = 0 khi cancel phải rollback cả status HELD."""
+    with isolated_test_sku(on_hand=20, reserved=0) as sku:
+        with get_db_session() as db:
+            held = ReservationService(db).reserve_stock(
+                sku, 5, idempotency_key=f"c0-setup-{uuid4().hex}"
+            )
+
+        with get_db_session() as db:
+            real_execute = db.execute
+
+            class _ZeroResult:
+                rowcount = 0
+
+            def _fake_execute(stmt, *args, **kwargs):
+                if "UPDATE inventory" in str(stmt):
+                    return _ZeroResult()
+                return real_execute(stmt, *args, **kwargs)
+
+            monkeypatch.setattr(db, "execute", _fake_execute)
+            with pytest.raises(RuntimeError, match="Inventory invariant violation"):
+                ReservationService(db).cancel_reservation(
+                    held.reservation_id, idempotency_key=f"c0-can-{uuid4().hex}"
+                )
+
+        with get_db_session() as verify_db:
+            checked = ReservationService(verify_db).get_reservation(held.reservation_id)
+            assert checked.status == ReservationStatus.HELD
+            assert checked.inventory_snapshot.on_hand == 20
+            assert checked.inventory_snapshot.reserved == 5
+
+
+def test_expiration_release_failure_rolls_back_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1.6 #3: Giải phóng inventory thất bại khi expire không được commit trạng thái EXPIRED."""
+    with isolated_test_sku(on_hand=20, reserved=0) as sku:
+        with get_db_session() as db:
+            held = ReservationService(db).reserve_stock(
+                sku, 6, idempotency_key=f"ex0-setup-{uuid4().hex}"
+            )
+            db.execute(
+                text(
+                    "UPDATE reservations SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE "
+                    "WHERE reservation_id = :res_id"
+                ),
+                {"res_id": held.reservation_id},
+            )
+            db.commit()
+
+        with get_db_session() as db:
+            real_execute = db.execute
+
+            class _ZeroResult:
+                rowcount = 0
+
+            def _fake_execute(stmt, *args, **kwargs):
+                if "UPDATE inventory" in str(stmt):
+                    return _ZeroResult()
+                return real_execute(stmt, *args, **kwargs)
+
+            monkeypatch.setattr(db, "execute", _fake_execute)
+            with pytest.raises(RuntimeError, match="Inventory invariant violation"):
+                ReservationService(db).fulfill_reservation(
+                    held.reservation_id, idempotency_key=f"ex0-ful-{uuid4().hex}"
+                )
+
+        with get_db_session() as verify_db:
+            row = (
+                verify_db.execute(
+                    text("SELECT status FROM reservations WHERE reservation_id = :res_id"),
+                    {"res_id": held.reservation_id},
+                )
+                .mappings()
+                .one()
+            )
+            assert row["status"] == "HELD"
+
+
+def test_non_idempotency_integrity_error_is_reraised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0.3 & P1.6 #5: IntegrityError không phải duplicate idempotency_key phải được raise lại."""
+    with isolated_test_sku(on_hand=20, reserved=0) as sku:
+        with get_db_session() as db:
+            svc = ReservationService(db)
+
+            def _raise_fk_error(*args, **kwargs):
+                raise IntegrityError(
+                    "INSERT",
+                    {},
+                    Exception(1452, "Cannot add or update a child row: a foreign key constraint fails"),
+                )
+
+            monkeypatch.setattr(svc, "_save_idempotency", _raise_fk_error)
+
+            with pytest.raises(IntegrityError):
+                svc.reserve_stock(sku, 5, idempotency_key=f"fk-err-{uuid4().hex}")
