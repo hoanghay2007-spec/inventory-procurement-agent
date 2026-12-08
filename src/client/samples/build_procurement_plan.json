@@ -1,0 +1,9 @@
+{
+  "product": "PHY-LAB-01",
+  "quantity": 30,
+  "deadline": "2026-12-20T17:00:00+07:00",
+  "budget": 2000000,
+  "currency": "VND",
+  "allow_substitute": false,
+  "require_reservation": false
+}
