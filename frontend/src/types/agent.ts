@@ -85,13 +85,13 @@ export interface SubstitutionData {
 
 export interface SelectedSupplier {
   supplier_id: string
+  source_agent?: string
   quantity?: number
   price?: number
-  unit_price?: number
   total_cost?: number
-  total_price?: number
   lead_time?: number
-  lead_time_days?: number
+  estimated_delivery?: string
+  offer_timestamp?: string
 }
 
 export interface ProcurementPlanData {
