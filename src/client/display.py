@@ -10,7 +10,6 @@ code also prints without error.
 from __future__ import annotations
 
 import json
-from typing import Any
 
 from .api_client import AgentError, AgentResult
 
@@ -22,7 +21,7 @@ def _indent(text: str, prefix: str = "    ") -> str:
 
 
 def format_result(result: AgentResult) -> str:
-    lines = [f"status: {result.status}"]
+    lines = [f"status: {result.status} (http: {result.http_status})"]
     if result.envelope is not None:
         lines.append(
             f"trace_id: {result.envelope.trace_id}  "
@@ -37,8 +36,6 @@ def format_result(result: AgentResult) -> str:
             lines.append(f"{key}:")
             lines.append(_indent(json.dumps(value, indent=2, ensure_ascii=False)))
 
-    # Anything left over (e.g. today's MOCK envelope) is still shown so the
-    # client stays useful before TV2/TV4 business handlers are registered.
     if payload:
         lines.append("other:")
         lines.append(_indent(json.dumps(payload, indent=2, ensure_ascii=False)))
@@ -47,12 +44,17 @@ def format_result(result: AgentResult) -> str:
 
 
 def format_error(error: AgentError) -> str:
-    lines = [f"ERROR [{error.error_code}]: {error.message}"]
+    layer_info: list[str] = []
+    if error.http_status is not None:
+        layer_info.append(f"http={error.http_status}")
+    if error.envelope_status is not None:
+        layer_info.append(f"envelope={error.envelope_status}")
+    suffix = f" ({', '.join(layer_info)})" if layer_info else ""
+
+    lines = [f"ERROR [{error.error_code}]{suffix}: {error.message}"]
     if error.details:
         lines.append("details:")
         lines.append(_indent(json.dumps(error.details, indent=2, ensure_ascii=False)))
-    # Preserve-business-data case (error-model.md 4.3): show what's left of
-    # the payload besides the error object itself.
     remainder = {k: v for k, v in error.payload.items() if k != "error"}
     if remainder:
         lines.append("partial business data kept despite the error:")

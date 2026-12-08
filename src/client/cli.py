@@ -21,9 +21,8 @@ Usage examples
 
 This intentionally does NOT implement natural-language parsing: turning
 free text into a Structured Request is TV2's AI/NLU job
-(structured-request.md, section 8 "Ownership"). Until that capability and
-its wire shape are confirmed, this client only sends already-structured
-input.
+(structured-request.md, section 8 "Ownership"). This client only sends
+already-structured input.
 """
 from __future__ import annotations
 
@@ -33,19 +32,97 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .api_client import DEFAULT_BASE_URL, AgentError, InventoryAgentClient
+from .api_client import (
+    DEFAULT_BASE_URL,
+    SIDE_EFFECT_CAPABILITIES,
+    AgentError,
+    InventoryAgentClient,
+)
 from .display import format_error, format_result
 from .envelope import new_id
+
+RESERVATION_ID_CAPABILITIES = frozenset({"fulfill_reservation", "cancel_reservation"})
+PRODUCT_QUANTITY_CAPABILITIES = frozenset(
+    {
+        "process_inventory_request",
+        "check_availability",
+        "reserve_stock",
+        "build_procurement_plan",
+    }
+)
+
+
+def _is_positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def validate_input_data(capability: str, data: Any) -> dict[str, Any]:
+    """Validate structured input for the selected capability before sending."""
+    if not isinstance(data, dict):
+        raise ValueError("Input payload must be a JSON object")
+
+    for flag in ("allow_substitute", "require_reservation"):
+        if flag in data and not isinstance(data[flag], bool):
+            raise ValueError(f"Field '{flag}' must be a boolean")
+
+    if "budget" in data and data["budget"] is not None:
+        budget = data["budget"]
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget < 0:
+            raise ValueError("Field 'budget' must be a non-negative number")
+
+    if capability in RESERVATION_ID_CAPABILITIES:
+        res_id = data.get("reservation_id")
+        if not isinstance(res_id, str) or not res_id.strip():
+            raise ValueError(f"Capability '{capability}' requires a non-empty 'reservation_id'")
+        return data
+
+    if capability == "search_product":
+        has_query = any(
+            isinstance(data.get(k), str) and data[k].strip()
+            for k in ("product", "keyword", "query")
+        )
+        if not has_query:
+            raise ValueError(
+                "Capability 'search_product' requires a non-empty 'product' (or 'keyword'/'query')"
+            )
+        if "quantity" in data and data["quantity"] is not None:
+            if not _is_positive_int(data["quantity"]):
+                raise ValueError("Field 'quantity' must be an integer > 0")
+        return data
+
+    # Product-based capabilities (structured-request.md)
+    product = data.get("product")
+    if not isinstance(product, str) or not product.strip():
+        raise ValueError(f"Capability '{capability}' requires a non-empty 'product'")
+
+    if capability in PRODUCT_QUANTITY_CAPABILITIES:
+        if not _is_positive_int(data.get("quantity")):
+            raise ValueError(
+                f"Capability '{capability}' requires 'quantity' as an integer > 0"
+            )
+    elif "quantity" in data and data["quantity"] is not None:
+        if not _is_positive_int(data["quantity"]):
+            raise ValueError("Field 'quantity' must be an integer > 0")
+
+    return data
 
 
 def _load_input(args: argparse.Namespace) -> dict[str, Any]:
     if args.input:
-        data = json.loads(Path(args.input).read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise SystemExit(f"--input file must contain a JSON object: {args.input}")
-        return data
+        path = Path(args.input)
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Cannot read --input file '{args.input}': {exc}") from exc
 
-    data = {}
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in --input file '{args.input}': {exc}") from exc
+
+        return validate_input_data(args.capability, data)
+
+    data: dict[str, Any] = {}
     if args.product is not None:
         data["product"] = args.product
     if args.quantity is not None:
@@ -56,7 +133,8 @@ def _load_input(args: argparse.Namespace) -> dict[str, Any]:
         data["require_reservation"] = True
     if args.reservation_id is not None:
         data["reservation_id"] = args.reservation_id
-    return data
+
+    return validate_input_data(args.capability, data)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -122,16 +200,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         if args.command == "health":
-            print(json.dumps(client.health(), indent=2, ensure_ascii=False))
-            return 0
+            try:
+                print(json.dumps(client.health(), indent=2, ensure_ascii=False))
+                return 0
+            except AgentError as exc:
+                print(format_error(exc))
+                return 1
 
-        input_data = _load_input(args)
+        try:
+            input_data = _load_input(args)
+        except ValueError as exc:
+            print(f"INPUT ERROR: {exc}", file=sys.stderr)
+            return 2
+
         idempotency_key = args.idempotency_key
-        if idempotency_key is None and args.capability in {
-            "reserve_stock",
-            "fulfill_reservation",
-            "cancel_reservation",
-        }:
+        if idempotency_key is None and args.capability in SIDE_EFFECT_CAPABILITIES:
             idempotency_key = new_id("idem")
             print(f"(generated idempotency key: {idempotency_key})", file=sys.stderr)
 

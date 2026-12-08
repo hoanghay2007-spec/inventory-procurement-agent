@@ -16,13 +16,14 @@ Examples
         --concurrency 20
 
     # Same key reused by every request (expected: at most one side effect,
-    # the rest replay the stored response -- idempotency.md section 3):
+    # the rest replay the stored response -- idempotency.md section 4):
     python -m src.client.load_generator \\
         --capability reserve_stock --product PHY-LAB-01 --quantity 1 \\
         --concurrency 20 --idempotency-mode shared
 
-This script only drives the Agent API as a normal client; it is not a
-substitute for TV4's own database-level correctness tests.
+This script only drives the Agent API as a normal client; it measures HTTP
+latency and status/error distribution and is NOT a substitute for TV4's
+database-level invariant checks.
 """
 from __future__ import annotations
 
@@ -32,10 +33,24 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
-from .api_client import DEFAULT_BASE_URL, AgentError, InventoryAgentClient
+import httpx
+
+from .api_client import (
+    DEFAULT_BASE_URL,
+    SIDE_EFFECT_CAPABILITIES,
+    AgentError,
+    InventoryAgentClient,
+)
 from .envelope import new_id
+
+LOAD_CAPABILITIES = (
+    "reserve_stock",
+    "fulfill_reservation",
+    "cancel_reservation",
+    "check_availability",
+)
 
 
 @dataclass
@@ -46,6 +61,58 @@ class CallOutcome:
     latency_ms: float
 
 
+def validate_load_params(
+    *,
+    capability: str,
+    product: str,
+    quantity: int,
+    concurrency: int,
+    idempotency_mode: str,
+    reservation_id: Optional[str] = None,
+) -> None:
+    """Validate load-generator parameters before dispatching requests."""
+    if capability not in LOAD_CAPABILITIES:
+        raise ValueError(f"Unsupported capability for load test: {capability!r}")
+    if isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency <= 0:
+        raise ValueError("concurrency must be a positive integer (> 0)")
+    if idempotency_mode not in ("unique", "shared"):
+        raise ValueError("idempotency_mode must be 'unique' or 'shared'")
+
+    if capability in ("reserve_stock", "check_availability"):
+        if not isinstance(product, str) or not product.strip():
+            raise ValueError(f"Capability '{capability}' requires a non-empty product")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            raise ValueError(f"Capability '{capability}' requires quantity > 0")
+    else:
+        if not isinstance(reservation_id, str) or not reservation_id.strip():
+            raise ValueError(f"Capability '{capability}' requires a non-empty --reservation-id")
+
+
+def build_payload(
+    capability: str,
+    *,
+    product: str,
+    quantity: int,
+    reservation_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Build capability-specific payload matching the API/Structured Request contract."""
+    if capability == "reserve_stock":
+        return {
+            "product": product.strip(),
+            "quantity": quantity,
+            "require_reservation": True,
+        }
+    if capability == "check_availability":
+        return {
+            "product": product.strip(),
+            "quantity": quantity,
+        }
+    if capability in ("fulfill_reservation", "cancel_reservation"):
+        assert reservation_id is not None
+        return {"reservation_id": reservation_id.strip()}
+    raise ValueError(f"Unsupported capability: {capability!r}")
+
+
 def _run_one(
     base_url: str,
     agent_id: str,
@@ -53,10 +120,14 @@ def _run_one(
     capability: str,
     input_data: dict[str, Any],
     idempotency_key: str | None,
+    transport: httpx.BaseTransport | None = None,
 ) -> CallOutcome:
-    # One httpx.Client per worker call keeps this script simple (KISS) and
-    # avoids sharing connection state across threads.
-    with InventoryAgentClient(base_url=base_url, agent_id=agent_id, client_id=client_id) as client:
+    with InventoryAgentClient(
+        base_url=base_url,
+        agent_id=agent_id,
+        client_id=client_id,
+        transport=transport,
+    ) as client:
         started = time.perf_counter()
         try:
             result = client.call(capability, input_data, idempotency_key=idempotency_key)
@@ -79,9 +150,31 @@ def run_load(
     quantity: int,
     concurrency: int,
     idempotency_mode: str,
+    reservation_id: Optional[str] = None,
+    transport: Optional[httpx.BaseTransport] = None,
 ) -> list[CallOutcome]:
-    shared_key = new_id("idem") if idempotency_mode == "shared" else None
-    input_data = {"product": product, "quantity": quantity, "require_reservation": True}
+    validate_load_params(
+        capability=capability,
+        product=product,
+        quantity=quantity,
+        concurrency=concurrency,
+        idempotency_mode=idempotency_mode,
+        reservation_id=reservation_id,
+    )
+    input_data = build_payload(
+        capability,
+        product=product,
+        quantity=quantity,
+        reservation_id=reservation_id,
+    )
+
+    is_side_effect = capability in SIDE_EFFECT_CAPABILITIES
+    shared_key = new_id("idem") if (is_side_effect and idempotency_mode == "shared") else None
+
+    def _key_for_attempt() -> str | None:
+        if not is_side_effect:
+            return None
+        return shared_key if idempotency_mode == "shared" else new_id("idem")
 
     outcomes: list[CallOutcome] = []
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -93,7 +186,8 @@ def run_load(
                 client_id,
                 capability,
                 input_data,
-                shared_key if idempotency_mode == "shared" else new_id("idem"),
+                _key_for_attempt(),
+                transport,
             )
             for _ in range(concurrency)
         ]
@@ -122,9 +216,9 @@ def print_summary(outcomes: list[CallOutcome]) -> None:
             f"max={latencies[-1]:.1f}"
         )
     print(
-        "\nNote: with real TV4 handlers wired, 'by status' / 'by error_code' is what to\n"
-        "check against the Inventory invariant and the idempotency contract -- this\n"
-        "script only reports what the Agent API returned, it does not inspect the DB."
+        "\nNote: this tool reports HTTP-layer status/latency only. With real TV4 handlers\n"
+        "wired, TV4 must independently verify the DB invariant (0 <= reserved <= on_hand)\n"
+        "and durable idempotency persistence."
     )
 
 
@@ -136,10 +230,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--capability",
         default="reserve_stock",
-        choices=["reserve_stock", "fulfill_reservation", "cancel_reservation", "check_availability"],
+        choices=list(LOAD_CAPABILITIES),
     )
     parser.add_argument("--product", default="PHY-LAB-01")
     parser.add_argument("--quantity", type=int, default=1)
+    parser.add_argument("--reservation-id", default=None)
     parser.add_argument("--concurrency", type=int, default=10)
     parser.add_argument(
         "--idempotency-mode",
@@ -150,16 +245,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    outcomes = run_load(
-        base_url=args.base_url,
-        agent_id=args.agent_id,
-        client_id=args.client_id,
-        capability=args.capability,
-        product=args.product,
-        quantity=args.quantity,
-        concurrency=args.concurrency,
-        idempotency_mode=args.idempotency_mode,
-    )
+    try:
+        outcomes = run_load(
+            base_url=args.base_url,
+            agent_id=args.agent_id,
+            client_id=args.client_id,
+            capability=args.capability,
+            product=args.product,
+            quantity=args.quantity,
+            concurrency=args.concurrency,
+            idempotency_mode=args.idempotency_mode,
+            reservation_id=args.reservation_id,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+
     print_summary(outcomes)
     return 0
 
