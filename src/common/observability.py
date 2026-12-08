@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Any
 
@@ -27,18 +28,18 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(log_data, ensure_ascii=False)
 
 
-def configure_logging() -> logging.Logger:
-    """Cấu hình logger riêng cho Inventory Agent."""
+def configure_logging(level: str | None = None) -> logging.Logger:
+    selected_level = (level or os.getenv("LOG_LEVEL", "INFO")).upper()
+    numeric_level = logging.getLevelName(selected_level)
+    if not isinstance(numeric_level, int):
+        raise ValueError("LOG_LEVEL must be a valid Python logging level")
     logger = logging.getLogger("inventory_agent")
-    logger.setLevel(logging.INFO)
+    logger.setLevel(numeric_level)
     logger.propagate = False
-
-    # Tránh tạo nhiều handler khi module được import/reload.
     if not logger.handlers:
         handler = logging.StreamHandler()
         handler.setFormatter(JsonFormatter())
         logger.addHandler(handler)
-
     return logger
 
 
@@ -56,7 +57,6 @@ def log_agent_request(
     conversation_id: str | None = None,
     agent_id: str | None = None,
 ) -> None:
-    """Ghi log kết quả xử lý một request của Agent."""
     logger.log(
         logging.WARNING if error else logging.INFO,
         "agent_request_completed",
