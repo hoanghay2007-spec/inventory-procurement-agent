@@ -630,14 +630,18 @@ export function buildSamplePreviewRecord(params: {
           feasible: true,
           selected_supplier: {
             supplier_id: 'supplier-A',
+            source_agent: 'supplier-agent-A',
             quantity: 12,
-            unit_price: 65000,
+            price: 65000,
             total_cost: 780000,
-            lead_time_days: 2,
+            lead_time: 2,
+            estimated_delivery: '2026-12-10T09:00:00Z',
+            offer_timestamp: '2026-12-08T08:00:00Z',
           },
           total_cost: 780000,
           currency: 'VND',
-          reason: 'Meets deadline & budget',
+          reason: null,
+          rejected_offers: [],
         },
       }
 
