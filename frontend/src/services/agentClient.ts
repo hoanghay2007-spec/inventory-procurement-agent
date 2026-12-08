@@ -366,8 +366,7 @@ async function sendOnce(
 
     const { errorCode, errorMessage, errorDetails } = extractError(responseEnvelope.payload)
     const retryable =
-      RETRYABLE_HTTP_STATUSES.has(httpStatus) ||
-      (httpStatus >= 500 && RETRYABLE_ERROR_CODES.has(errorCode))
+      RETRYABLE_HTTP_STATUSES.has(httpStatus) && RETRYABLE_ERROR_CODES.has(errorCode)
 
     return {
       ok: false,
