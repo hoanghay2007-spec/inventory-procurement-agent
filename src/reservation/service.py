@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+from src.inventory.service import InventoryDataIntegrityError
 from src.reservation.exceptions import (
     IdempotencyConflictError,
     InsufficientStockError,
@@ -31,8 +32,10 @@ from src.reservation.schemas import (
 )
 
 DEFAULT_RESERVATION_TTL_MINUTES = int(os.getenv("RESERVATION_TTL_MINUTES", "15"))
+MAX_IDEMPOTENCY_KEY_LENGTH = 128
 MAX_DEADLOCK_RETRIES = 5
 MYSQL_RETRYABLE_ERRNOS = {1205, 1213}  # Lock wait timeout & Deadlock
+MYSQL_DUPLICATE_ENTRY_ERRNO = 1062
 
 T = TypeVar("T")
 
@@ -64,8 +67,48 @@ def _is_mysql_deadlock(exc: OperationalError) -> bool:
     return bool(args and args[0] in MYSQL_RETRYABLE_ERRNOS)
 
 
+def _is_idempotency_duplicate_error(exc: IntegrityError) -> bool:
+    """Chỉ xác nhận IntegrityError xuất phát từ unique/PRIMARY của processed_requests.idempotency_key."""
+    orig = getattr(exc, "orig", None)
+    args = getattr(orig, "args", ())
+    if not args or args[0] != MYSQL_DUPLICATE_ENTRY_ERRNO:
+        return False
+    msg = str(orig).lower()
+    return "processed_requests.primary" in msg or "for key 'primary'" in msg or "idempotency_key" in msg
+
+
+def _normalize_id(value: str, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} phải là chuỗi không rỗng")
+    return value.strip()
+
+
+def _normalize_idempotency_key(idempotency_key: str, operation: str) -> str:
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+        raise ValueError(f"Thiếu Idempotency-Key cho thao tác {operation}")
+    normalized = idempotency_key.strip()
+    if len(normalized) > MAX_IDEMPOTENCY_KEY_LENGTH:
+        raise ValueError(
+            f"Idempotency-Key không được vượt quá {MAX_IDEMPOTENCY_KEY_LENGTH} ký tự"
+        )
+    return normalized
+
+
+def _validate_positive_int(value: int, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{field_name} phải là số nguyên dương lớn hơn 0")
+    return value
+
+
 class ReservationService:
-    """Quản lý vòng đời Reservation, bảo vệ bất biến tồn kho và Idempotency."""
+    """
+    Quản lý vòng đời Reservation, bảo vệ bất biến tồn kho và Durable Idempotency.
+
+    Quy ước đồng bộ hóa:
+    - Thứ tự khóa thống nhất trên mọi thao tác ghi: `inventory` -> `reservations`.
+    - Idempotency replay luôn trả đúng `stored_response` (gồm `inventory_snapshot`
+      tại thời điểm thực thi thành công ban đầu), không tạo lại từ tồn kho hiện tại.
+    """
 
     def __init__(
         self,
@@ -73,13 +116,13 @@ class ReservationService:
         ttl_minutes: int = DEFAULT_RESERVATION_TTL_MINUTES,
     ) -> None:
         self._db = db
-        self._ttl_minutes = ttl_minutes
+        self._ttl_minutes = _validate_positive_int(ttl_minutes, "ttl_minutes")
 
     # ------------------------------------------------------------------
-    # Helper nội bộ (chạy bên trong transaction hiện tại)
+    # Helper nội bộ
     # ------------------------------------------------------------------
     def _run_with_deadlock_retry(self, fn: Callable[[], T]) -> T:
-        """Thực thi transaction với cơ chế retry cục bộ khi MySQL báo Deadlock (1213)."""
+        """Thực thi transaction mới với retry cục bộ khi MySQL báo Deadlock (1213/1205)."""
         for attempt in range(MAX_DEADLOCK_RETRIES):
             try:
                 return fn()
@@ -89,9 +132,10 @@ class ReservationService:
                     time.sleep(random.uniform(0.01, 0.05) * (attempt + 1))
                     continue
                 raise
+            except ReservationExpiredError:
+                # Trạng thái EXPIRED và giải phóng tồn kho đã được commit trước khi raise
+                raise
             except Exception:
-                # Một transaction có thể đã được rollback bởi tầng xử lý bên trong;
-                # rollback lần nữa là an toàn và tránh Session còn transaction dang dở.
                 self._db.rollback()
                 raise
         raise RuntimeError("Không thể hoàn tất transaction sau số lần retry deadlock tối đa")
@@ -100,8 +144,8 @@ class ReservationService:
         self, idempotency_key: str, operation: str, request_hash: str
     ) -> ReservationResult | None:
         """
-        Kiểm tra bảng processed_requests (SELECT thường, KHÔNG dùng FOR UPDATE để tránh Gap Lock).
-        Replay nếu khớp payload; ném IdempotencyConflictError nếu khác payload.
+        Kiểm tra bảng processed_requests (SELECT thường, không FOR UPDATE để tránh Gap Lock).
+        Replay nguyên bản stored_response nếu khớp; ném IdempotencyConflictError nếu khác payload.
         """
         row = (
             self._db.execute(
@@ -153,6 +197,28 @@ class ReservationService:
             },
         )
 
+    def _commit_with_idempotency(
+        self,
+        idempotency_key: str,
+        operation: str,
+        request_hash: str,
+        result: ReservationResult,
+    ) -> ReservationResult:
+        """Lưu idempotency record và commit; chỉ replay nếu lỗi đúng duplicate idempotency_key."""
+        try:
+            self._save_idempotency(idempotency_key, operation, request_hash, result)
+            self._db.commit()
+            return result
+        except IntegrityError as exc:
+            self._db.rollback()
+            if not _is_idempotency_duplicate_error(exc):
+                raise
+            cached = self._check_idempotency(idempotency_key, operation, request_hash)
+            self._db.commit()
+            if cached is not None:
+                return cached
+            raise
+
     def _build_reservation_result(self, reservation_id: str) -> ReservationResult:
         """Đọc lại bản ghi Reservation + Inventory Snapshot hiện tại."""
         row = (
@@ -201,9 +267,37 @@ class ReservationService:
             ),
         )
 
-    def _apply_lazy_expiration_if_needed(self, reservation_id: str, now: datetime) -> bool:
-        """Nếu Reservation đang HELD và expires_at <= now -> chuyển sang EXPIRED + giải phóng reserved."""
-        row = (
+    def _lock_inventory_then_reservation(self, reservation_id: str) -> dict:
+        """
+        Thống nhất thứ tự lock `inventory` -> `reservations` (P1.2):
+        1. Đọc product_id (bất biến) không lock để xác định dòng inventory.
+        2. Lock dòng `inventory` trước (`FOR UPDATE`).
+        3. Lock dòng `reservations` sau (`FOR UPDATE`).
+        """
+        pid_row = (
+            self._db.execute(
+                text("SELECT product_id FROM reservations WHERE reservation_id = :res_id"),
+                {"res_id": reservation_id},
+            )
+            .mappings()
+            .first()
+        )
+        if pid_row is None:
+            raise ReservationNotFoundError(reservation_id)
+
+        product_id = str(pid_row["product_id"])
+        inv_locked = (
+            self._db.execute(
+                text("SELECT product_id FROM inventory WHERE product_id = :pid FOR UPDATE"),
+                {"pid": product_id},
+            )
+            .mappings()
+            .first()
+        )
+        if inv_locked is None:
+            raise InventoryDataIntegrityError(product_id)
+
+        res_row = (
             self._db.execute(
                 text(
                     """
@@ -218,37 +312,45 @@ class ReservationService:
             .mappings()
             .first()
         )
-        if row is None:
+        if res_row is None:
             raise ReservationNotFoundError(reservation_id)
+        return dict(res_row)
 
-        if row["status"] == ReservationStatus.HELD.value and row["expires_at"] <= now:
-            updated = self._db.execute(
-                text(
-                    """
-                    UPDATE reservations
-                    SET status = 'EXPIRED', updated_at = :now, status_changed_at = :now
-                    WHERE reservation_id = :res_id AND status = 'HELD'
-                    """
-                ),
-                {"res_id": reservation_id, "now": now},
+    def _expire_locked_reservation(self, reservation_id: str, row: dict, now: datetime) -> bool:
+        """Chuyển reservation đang lock từ HELD sang EXPIRED và giải phóng reserved."""
+        if row["status"] != ReservationStatus.HELD.value or row["expires_at"] > now:
+            return False
+
+        res_updated = self._db.execute(
+            text(
+                """
+                UPDATE reservations
+                SET status = 'EXPIRED', updated_at = :now, status_changed_at = :now
+                WHERE reservation_id = :res_id AND status = 'HELD'
+                """
+            ),
+            {"res_id": reservation_id, "now": now},
+        )
+        if res_updated.rowcount != 1:
+            raise RuntimeError(
+                f"Không thể cập nhật trạng thái EXPIRED cho reservation {reservation_id}"
             )
-            if updated.rowcount == 1:
-                released = self._db.execute(
-                    text(
-                        """
-                        UPDATE inventory
-                        SET reserved = reserved - :qty, updated_at = :now
-                        WHERE product_id = :pid AND reserved >= :qty
-                        """
-                    ),
-                    {"pid": row["product_id"], "qty": int(row["quantity"]), "now": now},
-                )
-                if released.rowcount != 1:
-                    raise RuntimeError(
-                        f"Inventory invariant violation while expiring reservation {reservation_id}"
-                    )
-            return True
-        return False
+
+        inv_released = self._db.execute(
+            text(
+                """
+                UPDATE inventory
+                SET reserved = reserved - :qty, updated_at = :now
+                WHERE product_id = :pid AND reserved >= :qty
+                """
+            ),
+            {"pid": row["product_id"], "qty": int(row["quantity"]), "now": now},
+        )
+        if inv_released.rowcount != 1:
+            raise RuntimeError(
+                f"Inventory invariant violation while expiring reservation {reservation_id}"
+            )
+        return True
 
     # ------------------------------------------------------------------
     # Public API của ReservationService
@@ -260,354 +362,306 @@ class ReservationService:
         idempotency_key: str,
         ttl_minutes: int | None = None,
     ) -> ReservationResult:
-        """Tạo Reservation ở trạng thái HELD với Conditional Atomic Update và Idempotency."""
-        if quantity <= 0:
-            raise ValueError("quantity phải lớn hơn 0")
-        if not idempotency_key or not idempotency_key.strip():
-            raise ValueError("Thiếu Idempotency-Key cho thao tác reserve_stock")
-
+        """Tạo Reservation HELD với Conditional Atomic Update và Durable Idempotency."""
+        pid = _normalize_id(product_id, "product_id")
+        qty = _validate_positive_int(quantity, "quantity")
         operation = "reserve_stock"
-        request_hash = _compute_request_hash(
-            operation, {"product_id": product_id, "quantity": quantity}
+        idem_key = _normalize_idempotency_key(idempotency_key, operation)
+        effective_ttl = (
+            self._ttl_minutes
+            if ttl_minutes is None
+            else _validate_positive_int(ttl_minutes, "ttl_minutes")
         )
-        effective_ttl = self._ttl_minutes if ttl_minutes is None else ttl_minutes
-        if effective_ttl <= 0:
-            raise ValueError("ttl_minutes phải là số nguyên dương")
+
+        request_hash = _compute_request_hash(operation, {"product_id": pid, "quantity": qty})
 
         def _execute() -> ReservationResult:
-            try:
-                cached = self._check_idempotency(idempotency_key, operation, request_hash)
-                if cached is not None:
+            cached = self._check_idempotency(idem_key, operation, request_hash)
+            if cached is not None:
+                self._db.commit()
+                return cached
+
+            now = _utc_now()
+            expires_at = now + timedelta(minutes=effective_ttl)
+
+            # Lock order: inventory trước, reservations sau
+            update_res = self._db.execute(
+                text(
+                    """
+                    UPDATE inventory
+                    SET reserved = reserved + :qty, updated_at = :now
+                    WHERE product_id = :pid AND (on_hand - reserved) >= :qty
+                    """
+                ),
+                {"pid": pid, "qty": qty, "now": now},
+            )
+
+            if update_res.rowcount == 0:
+                self._db.rollback()
+                cached_after = self._check_idempotency(idem_key, operation, request_hash)
+                if cached_after is not None:
                     self._db.commit()
-                    return cached
+                    return cached_after
 
-                now = _utc_now()
-                expires_at = now + timedelta(minutes=effective_ttl)
-
-                # Conditional atomic update bảo vệ bất biến 0 <= reserved <= on_hand
-                update_res = self._db.execute(
-                    text(
-                        """
-                        UPDATE inventory
-                        SET reserved = reserved + :qty, updated_at = :now
-                        WHERE product_id = :pid AND (on_hand - reserved) >= :qty
-                        """
-                    ),
-                    {"pid": product_id, "qty": quantity, "now": now},
-                )
-
-                if update_res.rowcount == 0:
-                    self._db.rollback()
-                    # Phòng trường hợp request trùng key vừa commit lấy nốt tồn kho cuối cùng
-                    cached_after = self._check_idempotency(idempotency_key, operation, request_hash)
-                    if cached_after is not None:
-                        self._db.commit()
-                        return cached_after
-
-                    inv_row = (
-                        self._db.execute(
-                            text(
-                                """
-                                SELECT i.on_hand, i.reserved
-                                FROM products p
-                                INNER JOIN inventory i ON p.product_id = i.product_id
-                                WHERE p.product_id = :pid AND p.is_active = TRUE
-                                """
-                            ),
-                            {"pid": product_id},
-                        )
-                        .mappings()
-                        .first()
+                prod_row = (
+                    self._db.execute(
+                        text(
+                            "SELECT product_id FROM products WHERE product_id = :pid AND is_active = TRUE"
+                        ),
+                        {"pid": pid},
                     )
-                    self._db.commit()
-                    if inv_row is None:
-                        raise ProductNotFoundError(product_id)
-                    available = int(inv_row["on_hand"]) - int(inv_row["reserved"])
-                    raise InsufficientStockError(product_id, quantity, available)
-
-                reservation_id = f"res-{uuid4().hex[:12]}"
-                self._db.execute(
-                    text(
-                        """
-                        INSERT INTO reservations (
-                            reservation_id, product_id, quantity, status,
-                            created_at, expires_at, updated_at, status_changed_at
-                        )
-                        VALUES (
-                            :res_id, :pid, :qty, 'HELD',
-                            :now, :expires_at, :now, :now
-                        )
-                        """
-                    ),
-                    {
-                        "res_id": reservation_id,
-                        "pid": product_id,
-                        "qty": quantity,
-                        "now": now,
-                        "expires_at": expires_at,
-                    },
+                    .mappings()
+                    .first()
                 )
+                if prod_row is None:
+                    self._db.commit()
+                    raise ProductNotFoundError(pid)
 
-                result = self._build_reservation_result(reservation_id)
-                self._save_idempotency(idempotency_key, operation, request_hash, result)
+                inv_row = (
+                    self._db.execute(
+                        text("SELECT on_hand, reserved FROM inventory WHERE product_id = :pid"),
+                        {"pid": pid},
+                    )
+                    .mappings()
+                    .first()
+                )
                 self._db.commit()
-                return result
+                if inv_row is None:
+                    raise InventoryDataIntegrityError(pid)
 
-            except IntegrityError:
-                # 2 request trùng idempotency_key đến cùng lúc -> rollback và replay bản đã commit
-                self._db.rollback()
-                cached = self._check_idempotency(idempotency_key, operation, request_hash)
-                self._db.commit()
-                if cached is not None:
-                    return cached
-                raise
-            except Exception:
-                self._db.rollback()
-                raise
+                available = int(inv_row["on_hand"]) - int(inv_row["reserved"])
+                raise InsufficientStockError(pid, qty, available)
+
+            reservation_id = f"res-{uuid4().hex[:12]}"
+            self._db.execute(
+                text(
+                    """
+                    INSERT INTO reservations (
+                        reservation_id, product_id, quantity, status,
+                        created_at, expires_at, updated_at, status_changed_at
+                    )
+                    VALUES (
+                        :res_id, :pid, :qty, 'HELD',
+                        :now, :expires_at, :now, :now
+                    )
+                    """
+                ),
+                {
+                    "res_id": reservation_id,
+                    "pid": pid,
+                    "qty": qty,
+                    "now": now,
+                    "expires_at": expires_at,
+                },
+            )
+
+            result = self._build_reservation_result(reservation_id)
+            return self._commit_with_idempotency(idem_key, operation, request_hash, result)
 
         return self._run_with_deadlock_retry(_execute)
 
     def fulfill_reservation(
         self, reservation_id: str, idempotency_key: str
     ) -> ReservationResult:
-        """Chuyển HELD -> FULFILLED, giảm cả reserved và on_hand trong 1 transaction."""
-        if not idempotency_key or not idempotency_key.strip():
-            raise ValueError("Thiếu Idempotency-Key cho thao tác fulfill_reservation")
-
+        """Chuyển HELD -> FULFILLED, giảm reserved và on_hand với kiểm tra rowcount == 1."""
+        res_id = _normalize_id(reservation_id, "reservation_id")
         operation = "fulfill_reservation"
-        request_hash = _compute_request_hash(operation, {"reservation_id": reservation_id})
+        idem_key = _normalize_idempotency_key(idempotency_key, operation)
+        request_hash = _compute_request_hash(operation, {"reservation_id": res_id})
 
         def _execute() -> ReservationResult:
-            try:
-                cached = self._check_idempotency(idempotency_key, operation, request_hash)
-                if cached is not None:
-                    self._db.commit()
-                    return cached
-
-                now = _utc_now()
-                was_expired = self._apply_lazy_expiration_if_needed(reservation_id, now)
-                if was_expired:
-                    self._db.commit()
-                    raise ReservationExpiredError(reservation_id)
-
-                row = (
-                    self._db.execute(
-                        text(
-                            """
-                            SELECT product_id, quantity, status
-                            FROM reservations
-                            WHERE reservation_id = :res_id
-                            FOR UPDATE
-                            """
-                        ),
-                        {"res_id": reservation_id},
-                    )
-                    .mappings()
-                    .first()
-                )
-                if row is None:
-                    raise ReservationNotFoundError(reservation_id)
-
-                if row["status"] == ReservationStatus.EXPIRED.value:
-                    raise ReservationExpiredError(reservation_id)
-
-                if row["status"] != ReservationStatus.HELD.value:
-                    raise InvalidReservationStateError(
-                        reservation_id, str(row["status"]), ReservationStatus.FULFILLED.value
-                    )
-
-                qty = int(row["quantity"])
-                self._db.execute(
-                    text(
-                        """
-                        UPDATE reservations
-                        SET status = 'FULFILLED', updated_at = :now, status_changed_at = :now
-                        WHERE reservation_id = :res_id AND status = 'HELD'
-                        """
-                    ),
-                    {"res_id": reservation_id, "now": now},
-                )
-                self._db.execute(
-                    text(
-                        """
-                        UPDATE inventory
-                        SET reserved = reserved - :qty, on_hand = on_hand - :qty, updated_at = :now
-                        WHERE product_id = :pid AND reserved >= :qty AND on_hand >= :qty
-                        """
-                    ),
-                    {"pid": row["product_id"], "qty": qty, "now": now},
-                )
-
-                result = self._build_reservation_result(reservation_id)
-                self._save_idempotency(idempotency_key, operation, request_hash, result)
+            cached = self._check_idempotency(idem_key, operation, request_hash)
+            if cached is not None:
                 self._db.commit()
-                return result
+                return cached
 
-            except IntegrityError:
-                self._db.rollback()
-                cached = self._check_idempotency(idempotency_key, operation, request_hash)
+            now = _utc_now()
+            row = self._lock_inventory_then_reservation(res_id)
+
+            if self._expire_locked_reservation(res_id, row, now):
                 self._db.commit()
-                if cached is not None:
-                    return cached
-                raise
-            except Exception:
-                self._db.rollback()
-                raise
+                raise ReservationExpiredError(res_id)
+
+            if row["status"] == ReservationStatus.EXPIRED.value:
+                self._db.commit()
+                raise ReservationExpiredError(res_id)
+
+            if row["status"] != ReservationStatus.HELD.value:
+                self._db.commit()
+                raise InvalidReservationStateError(
+                    res_id, str(row["status"]), ReservationStatus.FULFILLED.value
+                )
+
+            qty = int(row["quantity"])
+            res_updated = self._db.execute(
+                text(
+                    """
+                    UPDATE reservations
+                    SET status = 'FULFILLED', updated_at = :now, status_changed_at = :now
+                    WHERE reservation_id = :res_id AND status = 'HELD'
+                    """
+                ),
+                {"res_id": res_id, "now": now},
+            )
+            if res_updated.rowcount != 1:
+                raise RuntimeError(
+                    f"Không thể chuyển trạng thái FULFILLED cho reservation {res_id}"
+                )
+
+            inv_updated = self._db.execute(
+                text(
+                    """
+                    UPDATE inventory
+                    SET reserved = reserved - :qty, on_hand = on_hand - :qty, updated_at = :now
+                    WHERE product_id = :pid AND reserved >= :qty AND on_hand >= :qty
+                    """
+                ),
+                {"pid": row["product_id"], "qty": qty, "now": now},
+            )
+            if inv_updated.rowcount != 1:
+                raise RuntimeError(
+                    f"Inventory invariant violation while fulfilling reservation {res_id}"
+                )
+
+            result = self._build_reservation_result(res_id)
+            return self._commit_with_idempotency(idem_key, operation, request_hash, result)
 
         return self._run_with_deadlock_retry(_execute)
 
     def cancel_reservation(
         self, reservation_id: str, idempotency_key: str
     ) -> ReservationResult:
-        """Chuyển HELD -> CANCELLED, giải phóng reserved trong 1 transaction."""
-        if not idempotency_key or not idempotency_key.strip():
-            raise ValueError("Thiếu Idempotency-Key cho thao tác cancel_reservation")
-
+        """Chuyển HELD -> CANCELLED, giải phóng reserved với kiểm tra rowcount == 1."""
+        res_id = _normalize_id(reservation_id, "reservation_id")
         operation = "cancel_reservation"
-        request_hash = _compute_request_hash(operation, {"reservation_id": reservation_id})
+        idem_key = _normalize_idempotency_key(idempotency_key, operation)
+        request_hash = _compute_request_hash(operation, {"reservation_id": res_id})
 
         def _execute() -> ReservationResult:
-            try:
-                cached = self._check_idempotency(idempotency_key, operation, request_hash)
-                if cached is not None:
-                    self._db.commit()
-                    return cached
-
-                now = _utc_now()
-                was_expired = self._apply_lazy_expiration_if_needed(reservation_id, now)
-                if was_expired:
-                    self._db.commit()
-                    raise ReservationExpiredError(reservation_id)
-
-                row = (
-                    self._db.execute(
-                        text(
-                            """
-                            SELECT product_id, quantity, status
-                            FROM reservations
-                            WHERE reservation_id = :res_id
-                            FOR UPDATE
-                            """
-                        ),
-                        {"res_id": reservation_id},
-                    )
-                    .mappings()
-                    .first()
-                )
-                if row is None:
-                    raise ReservationNotFoundError(reservation_id)
-
-                if row["status"] == ReservationStatus.EXPIRED.value:
-                    raise ReservationExpiredError(reservation_id)
-
-                if row["status"] != ReservationStatus.HELD.value:
-                    raise InvalidReservationStateError(
-                        reservation_id, str(row["status"]), ReservationStatus.CANCELLED.value
-                    )
-
-                qty = int(row["quantity"])
-                self._db.execute(
-                    text(
-                        """
-                        UPDATE reservations
-                        SET status = 'CANCELLED', updated_at = :now, status_changed_at = :now
-                        WHERE reservation_id = :res_id AND status = 'HELD'
-                        """
-                    ),
-                    {"res_id": reservation_id, "now": now},
-                )
-                self._db.execute(
-                    text(
-                        """
-                        UPDATE inventory
-                        SET reserved = reserved - :qty, updated_at = :now
-                        WHERE product_id = :pid AND reserved >= :qty
-                        """
-                    ),
-                    {"pid": row["product_id"], "qty": qty, "now": now},
-                )
-
-                result = self._build_reservation_result(reservation_id)
-                self._save_idempotency(idempotency_key, operation, request_hash, result)
+            cached = self._check_idempotency(idem_key, operation, request_hash)
+            if cached is not None:
                 self._db.commit()
-                return result
+                return cached
 
-            except IntegrityError:
-                self._db.rollback()
-                cached = self._check_idempotency(idempotency_key, operation, request_hash)
+            now = _utc_now()
+            row = self._lock_inventory_then_reservation(res_id)
+
+            if self._expire_locked_reservation(res_id, row, now):
                 self._db.commit()
-                if cached is not None:
-                    return cached
-                raise
-            except Exception:
-                self._db.rollback()
-                raise
+                raise ReservationExpiredError(res_id)
+
+            if row["status"] == ReservationStatus.EXPIRED.value:
+                self._db.commit()
+                raise ReservationExpiredError(res_id)
+
+            if row["status"] != ReservationStatus.HELD.value:
+                self._db.commit()
+                raise InvalidReservationStateError(
+                    res_id, str(row["status"]), ReservationStatus.CANCELLED.value
+                )
+
+            qty = int(row["quantity"])
+            res_updated = self._db.execute(
+                text(
+                    """
+                    UPDATE reservations
+                    SET status = 'CANCELLED', updated_at = :now, status_changed_at = :now
+                    WHERE reservation_id = :res_id AND status = 'HELD'
+                    """
+                ),
+                {"res_id": res_id, "now": now},
+            )
+            if res_updated.rowcount != 1:
+                raise RuntimeError(
+                    f"Không thể chuyển trạng thái CANCELLED cho reservation {res_id}"
+                )
+
+            inv_updated = self._db.execute(
+                text(
+                    """
+                    UPDATE inventory
+                    SET reserved = reserved - :qty, updated_at = :now
+                    WHERE product_id = :pid AND reserved >= :qty
+                    """
+                ),
+                {"pid": row["product_id"], "qty": qty, "now": now},
+            )
+            if inv_updated.rowcount != 1:
+                raise RuntimeError(
+                    f"Inventory invariant violation while cancelling reservation {res_id}"
+                )
+
+            result = self._build_reservation_result(res_id)
+            return self._commit_with_idempotency(idem_key, operation, request_hash, result)
 
         return self._run_with_deadlock_retry(_execute)
 
     def get_reservation(self, reservation_id: str) -> ReservationResult:
         """Đọc trạng thái Reservation, tự động áp dụng lazy expiration nếu đã quá hạn."""
-        try:
+        res_id = _normalize_id(reservation_id, "reservation_id")
+
+        def _execute() -> ReservationResult:
             now = _utc_now()
-            self._apply_lazy_expiration_if_needed(reservation_id, now)
-            result = self._build_reservation_result(reservation_id)
+            row = self._lock_inventory_then_reservation(res_id)
+            self._expire_locked_reservation(res_id, row, now)
+            result = self._build_reservation_result(res_id)
             self._db.commit()
             return result
-        except Exception:
-            self._db.rollback()
-            raise
 
-    def expire_overdue_reservations(self) -> int:
-        """Startup sweep: quét toàn bộ Reservation HELD quá hạn và giải phóng tồn kho."""
-        now = _utc_now()
+        return self._run_with_deadlock_retry(_execute)
+
+    def expire_overdue_reservations(self, batch_size: int = 50) -> int:
+        """
+        Startup sweep theo batch ngắn: quét Reservation HELD quá hạn và giải phóng tồn kho.
+        Dùng thứ tự khóa `inventory` -> `reservations` cho từng bản ghi để tránh giữ lock dài
+        và chống double-release khi nhiều sweep chạy đồng thời.
+        """
+        validated_batch = _validate_positive_int(batch_size, "batch_size")
         expired_count = 0
-        try:
-            rows = (
+
+        while True:
+            now = _utc_now()
+            candidates = (
                 self._db.execute(
                     text(
                         """
-                        SELECT reservation_id, product_id, quantity
+                        SELECT reservation_id
                         FROM reservations
                         WHERE status = 'HELD' AND expires_at <= :now
-                        FOR UPDATE
+                        ORDER BY expires_at ASC
+                        LIMIT :batch_size
                         """
                     ),
-                    {"now": now},
+                    {"now": now, "batch_size": validated_batch},
                 )
-                .mappings()
+                .scalars()
                 .all()
             )
-
-            for row in rows:
-                updated = self._db.execute(
-                    text(
-                        """
-                        UPDATE reservations
-                        SET status = 'EXPIRED', updated_at = :now, status_changed_at = :now
-                        WHERE reservation_id = :res_id AND status = 'HELD'
-                        """
-                    ),
-                    {"res_id": row["reservation_id"], "now": now},
-                )
-                if updated.rowcount == 1:
-                    released = self._db.execute(
-                        text(
-                            """
-                            UPDATE inventory
-                            SET reserved = reserved - :qty, updated_at = :now
-                            WHERE product_id = :pid AND reserved >= :qty
-                            """
-                        ),
-                        {"pid": row["product_id"], "qty": int(row["quantity"]), "now": now},
-                    )
-                    if released.rowcount != 1:
-                        raise RuntimeError(
-                            f"Inventory invariant violation while expiring reservation {row['reservation_id']}"
-                        )
-                    expired_count += 1
-
             self._db.commit()
-            return expired_count
-        except Exception:
-            self._db.rollback()
-            raise
+
+            if not candidates:
+                break
+
+            batch_expired = 0
+            for candidate_id in candidates:
+                res_id = str(candidate_id)
+
+                def _expire_one(target_id: str = res_id) -> bool:
+                    current_now = _utc_now()
+                    try:
+                        row = self._lock_inventory_then_reservation(target_id)
+                    except ReservationNotFoundError:
+                        self._db.commit()
+                        return False
+                    did_expire = self._expire_locked_reservation(target_id, row, current_now)
+                    self._db.commit()
+                    return did_expire
+
+                if self._run_with_deadlock_retry(_expire_one):
+                    expired_count += 1
+                    batch_expired += 1
+
+            if len(candidates) < validated_batch or batch_expired == 0:
+                break
+
+        return expired_count
