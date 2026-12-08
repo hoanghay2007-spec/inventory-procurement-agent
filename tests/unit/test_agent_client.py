@@ -295,3 +295,94 @@ async def test_invoke_rejects_broker_pull_endpoint():
             )
     finally:
         await http_client.aclose()
+
+
+@pytest.mark.anyio
+async def test_invoke_retries_transient_http_with_same_idempotency_context():
+    import json
+
+    attempts = []
+
+    async def handler(request):
+        body = json.loads(request.content)
+        attempts.append((body, request.headers.get("Idempotency-Key")))
+        if len(attempts) == 1:
+            return httpx.Response(503, json={"detail": "temporarily unavailable"})
+        return httpx.Response(200, json=make_response(body))
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    agent_client = AgentClient(
+        FakeRegistry([make_provider()]),
+        Settings(agent_id="inventory-agent"),
+        http_client,
+    )
+
+    try:
+        result = await agent_client.invoke(
+            "supplier.search",
+            {"product_id": "P001"},
+            conversation_id="conversation-retry",
+            trace_id="trace-retry",
+            idempotency_key="idem-retry",
+        )
+        assert result.status == "SUCCESS"
+        assert len(attempts) == 2
+        assert attempts[0][0]["message_id"] != attempts[1][0]["message_id"]
+        assert all(item[0]["conversation_id"] == "conversation-retry" for item in attempts)
+        assert all(item[0]["trace_id"] == "trace-retry" for item in attempts)
+        assert [item[1] for item in attempts] == ["idem-retry", "idem-retry"]
+    finally:
+        await http_client.aclose()
+
+
+@pytest.mark.anyio
+async def test_invoke_does_not_retry_post_without_idempotency_key():
+    attempts = 0
+
+    async def handler(request):
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(503, json={"detail": "temporarily unavailable"})
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    agent_client = AgentClient(
+        FakeRegistry([make_provider()]),
+        Settings(agent_id="inventory-agent"),
+        http_client,
+    )
+
+    try:
+        with pytest.raises(AgentUnavailableError):
+            await agent_client.invoke(
+                "supplier.search",
+                {},
+                conversation_id="conversation-no-retry",
+                trace_id="trace-no-retry",
+            )
+        assert attempts == 1
+    finally:
+        await http_client.aclose()
+
+
+@pytest.mark.anyio
+async def test_invoke_rejects_blank_idempotency_key():
+    http_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200))
+    )
+    agent_client = AgentClient(
+        FakeRegistry([make_provider()]),
+        Settings(agent_id="inventory-agent"),
+        http_client,
+    )
+
+    try:
+        with pytest.raises(ValueError, match="idempotency_key"):
+            await agent_client.invoke(
+                "supplier.search",
+                {},
+                conversation_id="conversation-001",
+                trace_id="trace-001",
+                idempotency_key="   ",
+            )
+    finally:
+        await http_client.aclose()
