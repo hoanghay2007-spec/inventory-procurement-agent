@@ -82,13 +82,28 @@ class InventoryAgentClient:
         backoff_seconds: tuple[float, ...] = DEFAULT_BACKOFF_SECONDS,
         transport: Optional[httpx.BaseTransport] = None,
     ) -> None:
-        if max_retries < 0:
-            raise ValueError("max_retries must be >= 0")
-        self.agent_id = agent_id
-        self.client_id = client_id
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+            raise ValueError("timeout must be a positive number")
+        if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
+            raise ValueError("max_retries must be an integer >= 0")
+        if not isinstance(backoff_seconds, (tuple, list)):
+            raise ValueError("backoff_seconds must be a tuple or list of non-negative numbers")
+        if any(
+            isinstance(delay, bool) or not isinstance(delay, (int, float)) or delay < 0
+            for delay in backoff_seconds
+        ):
+            raise ValueError("backoff_seconds values must be non-negative numbers")
+        if max_retries > 0 and not backoff_seconds:
+            raise ValueError("backoff_seconds must not be empty when retries are enabled")
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("agent_id must be a non-empty string")
+        if not isinstance(client_id, str) or not client_id.strip():
+            raise ValueError("client_id must be a non-empty string")
+        self.agent_id = agent_id.strip()
+        self.client_id = client_id.strip()
         self.max_retries = max_retries
-        self.backoff_seconds = backoff_seconds
-        self._http = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
+        self.backoff_seconds = tuple(float(delay) for delay in backoff_seconds)
+        self._http = httpx.Client(base_url=base_url, timeout=float(timeout), transport=transport)
 
     def close(self) -> None:
         self._http.close()
@@ -180,6 +195,10 @@ class InventoryAgentClient:
 
         conversation_id = conversation_id or new_id("conv")
         trace_id = trace_id or new_id("trace")
+        if idempotency_key is not None:
+            if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+                raise ValueError("idempotency_key must be a non-empty string when provided")
+            idempotency_key = idempotency_key.strip()
         if capability in SIDE_EFFECT_CAPABILITIES and idempotency_key is None:
             idempotency_key = new_id("idem")
 
@@ -320,8 +339,13 @@ class InventoryAgentClient:
                     envelope_status=env_status,
                 )
             error_code, message, details = self._extract_error(payload)
-            is_retryable = http_status in RETRYABLE_HTTP_STATUSES or (
-                http_status >= 500 and error_code in RETRYABLE_ERROR_CODES
+            # A valid Agent Error Envelope is retried only when BOTH the
+            # HTTP gateway status and the canonical transient error code agree.
+            # A generic HTTP 500 must never become retryable merely because its
+            # payload happens to contain TIMEOUT / AGENT_UNAVAILABLE.
+            is_retryable = (
+                http_status in RETRYABLE_HTTP_STATUSES
+                and error_code in RETRYABLE_ERROR_CODES
             )
             raise AgentError(
                 error_code,
@@ -346,7 +370,10 @@ class InventoryAgentClient:
         # NOTE for TV1/TV3: error-model.md names this field `error_code`,
         # but the current src/api/routes.py implementation emits `code`.
         # Read both until the mismatch is resolved with TV3.
-        error_code = error.get("error_code") or error.get("code") or "INTERNAL_ERROR"
+        raw_code = error.get("error_code") or error.get("code") or "INTERNAL_ERROR"
+        error_code = raw_code.strip() if isinstance(raw_code, str) else "INTERNAL_ERROR"
+        if not error_code:
+            error_code = "INTERNAL_ERROR"
         raw_message = error.get("message")
         message = (
             raw_message
