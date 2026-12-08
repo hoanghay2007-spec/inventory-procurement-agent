@@ -65,6 +65,10 @@ async def test_valid_request_sends_response_then_acks_success(
     assert send_args["message_type"] == "response"
     assert send_args["trace_id"] == "trace-001"
 
+    # Correlation metadata must be at Broker envelope level.
+    assert send_args["conversation_id"] == "conv-001"
+    assert send_args["reply_to"] == "msg-001"
+
     response = send_args["payload"]
     assert response["type"] == "response"
     assert response["message_id"]

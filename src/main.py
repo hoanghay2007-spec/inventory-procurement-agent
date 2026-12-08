@@ -17,17 +17,19 @@ from src.distributed.broker import BrokerClient
 from src.distributed.worker import BrokerWorker
 
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     worker_task = None
     token_client = None
     broker_client = None
 
+    app.state.broker_worker = None
+
     try:
         if settings.broker_worker_enabled:
-            # Validate local Broker configuration before background polling.
-            # Token acquisition remains lazy so Identity outages do not block HTTP startup.
             settings.validate_broker_runtime()
+
             token_client = IdentityTokenClient(settings)
             await token_client.start()
 
@@ -35,32 +37,82 @@ async def lifespan(app: FastAPI):
             worker = BrokerWorker(broker_client, settings)
 
             app.state.broker_worker = worker
+
             worker_task = asyncio.create_task(
                 worker.run(),
                 name="broker-pull-worker",
             )
 
+            logger.info(
+                "Broker Worker started",
+                extra={
+                    "event": "broker_worker_started",
+                    "agent_id": settings.agent_id,
+                },
+            )
+
         yield
 
     finally:
-        if worker_task:
+        # 1. Stop Worker gracefully.
+        if worker_task is not None:
             app.state.broker_worker.stop()
 
             try:
-                await asyncio.wait_for(worker_task, timeout=5)
+                await asyncio.wait_for(
+                    worker_task,
+                    timeout=5,
+                )
+
             except asyncio.TimeoutError:
+                logger.warning(
+                    "Broker Worker shutdown timed out",
+                    extra={"event": "broker_worker_shutdown_timeout"},
+                )
+
                 worker_task.cancel()
+
                 try:
                     await worker_task
                 except asyncio.CancelledError:
                     pass
+                except Exception:
+                    logger.exception(
+                        "Broker Worker failed during cancellation"
+                    )
 
-        if broker_client:
-            await broker_client.close()
+            except asyncio.CancelledError:
+                logger.warning(
+                    "Broker Worker was cancelled",
+                    extra={"event": "broker_worker_cancelled"},
+                )
 
-        if token_client:
-            await token_client.close()
+            except Exception:
+                logger.exception(
+                    "Broker Worker exited with an exception",
+                    extra={"event": "broker_worker_failed"},
+                )
 
+        # 2. Close Broker HTTP client.
+        if broker_client is not None:
+            try:
+                await broker_client.close()
+            except Exception:
+                logger.exception("Failed to close BrokerClient")
+
+        # 3. Close Identity HTTP client.
+        if token_client is not None:
+            try:
+                await token_client.close()
+            except Exception:
+                logger.exception("Failed to close IdentityTokenClient")
+
+        app.state.broker_worker = None
+
+        logger.info(
+            "Inventory Agent shutdown completed",
+            extra={"event": "agent_shutdown"},
+        )
 
 logger = configure_logging(settings.log_level)
 

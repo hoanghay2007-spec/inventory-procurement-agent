@@ -2,14 +2,18 @@
 from fastapi.testclient import TestClient
 
 from src.main import app
+from src.distributed.config import settings
 
 client = TestClient(app)
 
 
 def make_payload(
     capability="check_availability",
-    destination="inventory-agent",
+    destination=None,
 ):
+    if destination is None:
+        destination = settings.agent_id
+
     return {
         "message_id": "msg-001",
         "conversation_id": "conv-001",
@@ -62,7 +66,7 @@ def test_agent_request():
     assert response.headers["X-Trace-Id"] == "trace-001"
     assert body["conversation_id"] == "conv-001"
     assert body["reply_to"] == "msg-001"
-    assert body["from"] == "inventory-agent"
+    assert body["from"] == settings.agent_id
     assert body["to"] == "test-client"
 
 
@@ -137,7 +141,7 @@ def test_internal_error_returns_error_envelope(monkeypatch):
             "conversation_id": "conv-500",
             "trace_id": "trace-500",
             "from": "client",
-            "to": "inventory-agent",
+            "to": settings.agent_id,
             "type": "request",
             "payload": {
                 "capability": "search_product",
