@@ -332,7 +332,8 @@ async function sendOnce(
     const { errorCode, errorMessage, errorDetails } = extractError(responseEnvelope.payload)
     return {
       ok: false,
-      retryable: RETRYABLE_ERROR_CODES.has(errorCode),
+      // A business ERROR returned over 2xx is not retried automatically.
+      retryable: false,
       record: makeRecord({
         httpStatus,
         envelopeStatus: 'ERROR',
