@@ -1,15 +1,24 @@
 """Kiểm thử Concurrency Control, Idempotency đồng thời, Lost Reply và Startup Sweep (TV4)."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import uuid4
 
+import pytest
+from dotenv import load_dotenv
 from sqlalchemy import text
 
 from src.inventory.database import get_db_session
 from src.reservation.exceptions import InsufficientStockError
 from src.reservation.schemas import ReservationStatus
 from src.reservation.service import ReservationService
+
+load_dotenv()
+pytestmark = pytest.mark.skipif(
+    not os.getenv("DATABASE_URL"),
+    reason="Bỏ qua DB concurrency tests khi môi trường CI chưa cấu hình DATABASE_URL",
+)
 
 
 def _reset_sku_clean(product_id: str, on_hand: int, reserved: int = 0) -> None:
@@ -28,7 +37,7 @@ def _reset_sku_clean(product_id: str, on_hand: int, reserved: int = 0) -> None:
 
 def test_concurrent_reservations_no_overbooking() -> None:
     """20 luồng đồng thời đặt giữ 3 sản phẩm/luồng trên tồn kho chỉ có 25 sản phẩm."""
-    sku = "NOTE-A4-200"
+    sku = "NB-200-A4"
     _reset_sku_clean(sku, on_hand=25, reserved=0)
 
     total_threads = 20
@@ -73,7 +82,7 @@ def test_concurrent_reservations_no_overbooking() -> None:
 
 def test_concurrent_same_idempotency_key_at_most_one_side_effect() -> None:
     """10 luồng bắn đồng thời CÙNG 1 Idempotency-Key và cùng payload."""
-    sku = "CALC-FX580"
+    sku = "CALC-580VNX"
     _reset_sku_clean(sku, on_hand=50, reserved=0)
 
     total_threads = 10
@@ -112,7 +121,7 @@ def test_concurrent_same_idempotency_key_at_most_one_side_effect() -> None:
 
 def test_lost_reply_retry_fulfill_and_cancel() -> None:
     """Mô phỏng Lost Reply + Retry cho FULFILL và CANCEL."""
-    sku = "CALC-FX580"
+    sku = "CALC-580VNX"
     _reset_sku_clean(sku, on_hand=30, reserved=0)
 
     with get_db_session() as db:
@@ -141,14 +150,23 @@ def test_lost_reply_retry_fulfill_and_cancel() -> None:
 
 def test_startup_sweep_expires_overdue_reservations_after_restart() -> None:
     """Mô phỏng restart service: quét các reservation quá hạn và giải phóng reserved."""
-    sku = "NOTE-A4-200"
+    sku = "NB-200-A4"
     _reset_sku_clean(sku, on_hand=50, reserved=0)
 
     with get_db_session() as db:
         svc = ReservationService(db)
-        svc.reserve_stock(sku, 7, idempotency_key=f"sw1-{uuid4().hex}", ttl_minutes=-1)
-        svc.reserve_stock(sku, 8, idempotency_key=f"sw2-{uuid4().hex}", ttl_minutes=-1)
+        r1 = svc.reserve_stock(sku, 7, idempotency_key=f"sw1-{uuid4().hex}", ttl_minutes=15)
+        r2 = svc.reserve_stock(sku, 8, idempotency_key=f"sw2-{uuid4().hex}", ttl_minutes=15)
         active = svc.reserve_stock(sku, 5, idempotency_key=f"sw3-{uuid4().hex}", ttl_minutes=15)
+
+        db.execute(
+            text(
+                "UPDATE reservations SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE "
+                "WHERE reservation_id IN (:id1, :id2)"
+            ),
+            {"id1": r1.reservation_id, "id2": r2.reservation_id},
+        )
+        db.commit()
 
     with get_db_session() as db_after_restart:
         svc_after_restart = ReservationService(db_after_restart)

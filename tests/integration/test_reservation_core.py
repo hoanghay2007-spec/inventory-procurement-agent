@@ -3,6 +3,14 @@
 from uuid import uuid4
 
 import pytest
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+pytestmark = pytest.mark.skipif(
+    not os.getenv("DATABASE_URL"),
+    reason="Bỏ qua DB integration tests khi môi trường CI chưa cấu hình DATABASE_URL",
+)
 from sqlalchemy import text
 
 from src.inventory.database import get_db_session
@@ -106,8 +114,18 @@ def test_lazy_expiration_and_startup_sweep() -> None:
     with get_db_session() as db:
         svc = ReservationService(db)
         held = svc.reserve_stock(
-            "PHY-LAB-02", 8, idempotency_key=f"exp-{uuid4().hex}", ttl_minutes=-1
+            "PHY-LAB-02", 8, idempotency_key=f"exp-{uuid4().hex}", ttl_minutes=15
         )
+        # Giả lập quá hạn trong DB (vì service chặn ttl_minutes <= 0)
+        db.execute(
+            text(
+                "UPDATE reservations SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE "
+                "WHERE reservation_id = :res_id"
+            ),
+            {"res_id": held.reservation_id},
+        )
+        db.commit()
+
         with pytest.raises(ReservationExpiredError):
             svc.fulfill_reservation(held.reservation_id, idempotency_key=f"ful-exp-{uuid4().hex}")
 
