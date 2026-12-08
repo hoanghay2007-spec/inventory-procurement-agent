@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 from urllib.parse import urlsplit
 from typing import Any
@@ -33,6 +34,10 @@ class AgentProtocolError(AgentInvocationError):
 
 class AgentClient:
     """Direct HTTP client for invoking Agents discovered via Registry."""
+
+    MAX_RETRIES = 3
+    RETRYABLE_HTTP_STATUSES = {502, 503, 504}
+    BACKOFF_SECONDS = (0.25, 0.5, 1.0)
 
     def __init__(
         self,
@@ -72,6 +77,13 @@ class AgentClient:
             not isinstance(target_agent_id, str) or not target_agent_id.strip()
         ):
             raise ValueError("target_agent_id must be a non-empty string when set")
+        if idempotency_key is not None and (
+            not isinstance(idempotency_key, str)
+            or not idempotency_key.strip()
+            or len(idempotency_key.strip()) > 128
+        ):
+            raise ValueError("idempotency_key must contain 1-128 non-whitespace characters")
+        normalized_key = idempotency_key.strip() if idempotency_key is not None else None
 
         try:
             providers = await self.registry.discover(capability.strip())
@@ -110,75 +122,99 @@ class AgentClient:
                 "Provider endpoint is not a valid callable HTTP business endpoint"
             )
 
-        request_message_id = str(uuid4())
-        envelope = {
-            "message_id": request_message_id,
-            "conversation_id": conversation_id,
-            "trace_id": trace_id,
-            "from": self.config.agent_id,
-            "to": provider.agent_id,
-            "type": "request",
-            "payload": {
-                "capability": capability.strip(),
-                "input": input_data,
-            },
-        }
         headers = {
             "Content-Type": "application/json",
             "X-Trace-Id": trace_id,
         }
-        if idempotency_key:
-            headers["Idempotency-Key"] = idempotency_key
+        if normalized_key is not None:
+            headers["Idempotency-Key"] = normalized_key
 
-        try:
-            response = await self.client.post(
-                provider.endpoint,
-                json=envelope,
-                headers=headers,
-            )
-            response.raise_for_status()
-        except httpx.TimeoutException as exc:
-            raise AgentUnavailableError(
-                f"Agent '{provider.agent_id}' timed out"
-            ) from exc
-        except httpx.HTTPStatusError as exc:
-            status = exc.response.status_code
-            if status >= 500:
+        # POST retries are safe only when the caller supplies the durable
+        # business-operation key enforced by the receiving Agent (TV4).
+        retry_enabled = normalized_key is not None
+        max_attempts = self.MAX_RETRIES + 1 if retry_enabled else 1
+
+        for attempt in range(max_attempts):
+            request_message_id = str(uuid4())
+            envelope = {
+                "message_id": request_message_id,
+                "conversation_id": conversation_id,
+                "trace_id": trace_id,
+                "from": self.config.agent_id,
+                "to": provider.agent_id,
+                "type": "request",
+                "payload": {
+                    "capability": capability.strip(),
+                    "input": input_data,
+                },
+            }
+
+            try:
+                response = await self.client.post(
+                    provider.endpoint,
+                    json=envelope,
+                    headers=headers,
+                )
+                response.raise_for_status()
+            except httpx.TimeoutException as exc:
+                if retry_enabled and attempt < self.MAX_RETRIES:
+                    await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
+                    continue
                 raise AgentUnavailableError(
-                    f"Agent '{provider.agent_id}' returned HTTP {status}"
+                    f"Agent '{provider.agent_id}' timed out"
                 ) from exc
-            raise AgentProtocolError(
-                f"Agent '{provider.agent_id}' rejected the request with HTTP {status}"
-            ) from exc
-        except httpx.RequestError as exc:
-            raise AgentUnavailableError(
-                f"Agent '{provider.agent_id}' is unreachable"
-            ) from exc
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if (
+                    retry_enabled
+                    and status in self.RETRYABLE_HTTP_STATUSES
+                    and attempt < self.MAX_RETRIES
+                ):
+                    await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
+                    continue
+                if status >= 500:
+                    raise AgentUnavailableError(
+                        f"Agent '{provider.agent_id}' returned HTTP {status}"
+                    ) from exc
+                raise AgentProtocolError(
+                    f"Agent '{provider.agent_id}' rejected the request with HTTP {status}"
+                ) from exc
+            except httpx.RequestError as exc:
+                if retry_enabled and attempt < self.MAX_RETRIES:
+                    await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
+                    continue
+                raise AgentUnavailableError(
+                    f"Agent '{provider.agent_id}' is unreachable"
+                ) from exc
 
-        try:
-            body = response.json()
-        except ValueError as exc:
-            raise AgentProtocolError(
-                "Remote Agent returned invalid JSON"
-            ) from exc
+            try:
+                body = response.json()
+            except ValueError as exc:
+                raise AgentProtocolError(
+                    "Remote Agent returned invalid JSON"
+                ) from exc
 
-        try:
-            result = AgentResponse.model_validate(body)
-        except Exception as exc:
-            # Pydantic validation errors vary by installed major version.
-            raise AgentProtocolError(
-                "Remote Agent returned an invalid Response Envelope"
-            ) from exc
+            try:
+                result = AgentResponse.model_validate(body)
+            except Exception as exc:
+                # Pydantic validation errors vary by installed major version.
+                raise AgentProtocolError(
+                    "Remote Agent returned an invalid Response Envelope"
+                ) from exc
 
-        if result.reply_to != request_message_id:
-            raise AgentProtocolError("Response reply_to does not match request")
-        if result.conversation_id != conversation_id:
-            raise AgentProtocolError("Response conversation_id mismatch")
-        if result.trace_id != trace_id:
-            raise AgentProtocolError("Response trace_id mismatch")
-        if result.from_ != provider.agent_id:
-            raise AgentProtocolError("Response sender does not match provider")
-        if result.to != self.config.agent_id:
-            raise AgentProtocolError("Response recipient does not match caller")
+            if result.reply_to != request_message_id:
+                raise AgentProtocolError("Response reply_to does not match request")
+            if result.conversation_id != conversation_id:
+                raise AgentProtocolError("Response conversation_id mismatch")
+            if result.trace_id != trace_id:
+                raise AgentProtocolError("Response trace_id mismatch")
+            if result.from_ != provider.agent_id:
+                raise AgentProtocolError("Response sender does not match provider")
+            if result.to != self.config.agent_id:
+                raise AgentProtocolError("Response recipient does not match caller")
 
-        return result
+            return result
+
+        raise AgentUnavailableError(
+            f"Agent '{provider.agent_id}' remained unavailable after retries"
+        )
