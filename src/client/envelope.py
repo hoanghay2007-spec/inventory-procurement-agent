@@ -177,12 +177,12 @@ class MessageEnvelope:
                         envelope_status=status,
                     )
         elif raw_status is not None:
-            if not isinstance(raw_status, str) or raw_status.strip() not in VALID_RESPONSE_STATUSES:
-                raise ProtocolError(
-                    f"Invalid envelope status: {raw_status!r}",
-                    details={"field": "status", "value": raw_status},
-                )
-            status = raw_status.strip()
+            # The shared contract defines status as the outcome of a response.
+            # Do not silently extend that field to request/final messages.
+            raise ProtocolError(
+                f"Envelope type {msg_type!r} must not contain 'status'",
+                details={"field": "status", "type": msg_type},
+            )
 
         envelope = cls(
             message_id=cleaned["message_id"],
