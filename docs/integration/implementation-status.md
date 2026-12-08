@@ -13,6 +13,8 @@ This document separates implemented TV3 code from integrations that cannot be co
 - Trace ID propagation in HTTP responses and Broker requests; structured request/worker logs.
 - Bounded long-poll wait and reconnect delay; no blind retry of ambiguous Broker send operations.
 - Graceful worker shutdown.
+- Startup preflight validation for Agent ID, HTTP(S) service URLs, timeout values, log level, and local Broker credentials when Broker Worker is enabled.
+- `LOG_LEVEL` is applied to the structured application logger; credential directories and Registry credential files are excluded by `.gitignore`.
 
 ## Not implemented / integration pending
 

@@ -113,6 +113,17 @@ Nếu nhóm có cấu hình mẫu không chứa secret, chỉ commit file mẫu 
 
 Application phải kiểm tra các cấu hình bắt buộc khi khởi động.
 
+TV3 runtime hiện kiểm tra:
+
+- `AGENT_ID` theo định dạng Registry: tối đa 64 ký tự, bắt đầu bằng chữ/số, sau đó chỉ gồm chữ, số, `_` hoặc `-`.
+- `IDENTITY_URL`, `REGISTRY_URL` và `BROKER_URL` (nếu có) phải là absolute HTTP(S) URL.
+- `REQUEST_TIMEOUT` và `BROKER_RECONNECT_SECONDS` phải hữu hạn và lớn hơn 0.
+- `BROKER_POLL_WAIT` nằm trong khoảng 1–20 giây theo Broker guide.
+- `LOG_LEVEL` thuộc `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`.
+- Khi `BROKER_WORKER_ENABLED=true`, `BROKER_URL` và credential file phải hợp lệ trước khi background worker bắt đầu polling.
+
+Việc preflight chỉ kiểm tra cấu hình/credential local; không gọi Identity lấy token trong startup. Token được lấy lazy khi Broker Worker thực hiện request để một Identity outage tạm thời không ngăn HTTP API khởi động.
+
 Ví dụ:
 
 - Thiếu `AGENT_ID`: không khởi tạo Agent identity.

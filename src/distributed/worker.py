@@ -15,7 +15,7 @@ from src.distributed.broker import BrokerClient
 from src.distributed.config import Settings, settings
 
 
-logger = configure_logging()
+logger = configure_logging(settings.log_level)
 ResponseHandler = Callable[[dict[str, Any]], Awaitable[None] | None]
 
 

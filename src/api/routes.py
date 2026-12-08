@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 from time import perf_counter
 from uuid import uuid4
 
@@ -12,7 +12,7 @@ from src.distributed.config import settings
 
 
 router = APIRouter()
-logger = configure_logging()
+logger = configure_logging(settings.log_level)
 AGENT_ID = settings.agent_id
 
 

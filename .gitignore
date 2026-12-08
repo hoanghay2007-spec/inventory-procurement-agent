@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local environment and infrastructure credentials
+.env.*
+!.env.example
+*.credential
+credentials/
+agent-config/

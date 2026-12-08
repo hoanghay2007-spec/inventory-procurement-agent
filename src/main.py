@@ -25,6 +25,10 @@ async def lifespan(app: FastAPI):
 
     try:
         if settings.broker_worker_enabled:
+            # Validate local configuration before starting background polling.
+            # Token acquisition remains lazy so a temporary Identity outage does
+            # not prevent the HTTP API from starting.
+            settings.validate_broker_runtime()
             token_client = IdentityTokenClient(settings)
             await token_client.start()
 
@@ -59,7 +63,7 @@ async def lifespan(app: FastAPI):
             await token_client.close()
 
 
-logger = configure_logging()
+logger = configure_logging(settings.log_level)
 
 app = FastAPI(
     title="Inventory Procurement Agent",
