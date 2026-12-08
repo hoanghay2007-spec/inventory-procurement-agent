@@ -451,11 +451,7 @@ export function WorkspacePage() {
                 <div>
                   <span className="meta-k">Unit Price:</span>{' '}
                   <strong>
-                    {(
-                      payload.procurement_plan.selected_supplier?.unit_price ??
-                      payload.procurement_plan.selected_supplier?.price ??
-                      0
-                    ).toLocaleString('vi-VN')}{' '}
+                    {(payload.procurement_plan.selected_supplier?.price ?? 0).toLocaleString('vi-VN')}{' '}
                     VND
                   </strong>
                 </div>
@@ -473,9 +469,7 @@ export function WorkspacePage() {
                 <div>
                   <span className="meta-k">Delivery:</span>{' '}
                   <strong>
-                    {payload.procurement_plan.selected_supplier?.lead_time_days ??
-                      payload.procurement_plan.selected_supplier?.lead_time ??
-                      '—'}{' '}
+                    {payload.procurement_plan.selected_supplier?.lead_time ?? '—'}{' '}
                     days
                   </strong>
                 </div>
