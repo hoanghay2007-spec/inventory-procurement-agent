@@ -1,32 +1,45 @@
-# React + TypeScript + Vite
+# Inventory Agent Web Client
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + TypeScript client for the Inventory & Procurement Planning Agent.
 
-Currently, two official plugins are available:
+## Requirements
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Node.js 20.19+ or 22.12+
+- npm
 
-## React Compiler
+## Run locally
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+From this directory:
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm ci
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The Vite development server proxies `/api/*` to the Agent API. Set
+`VITE_AGENT_TARGET` to the Agent base URL (default: `http://127.0.0.1:8000`):
+
+```bash
+VITE_AGENT_TARGET=http://127.0.0.1:8000 npm run dev
+```
+
+The UI calls `GET /api/health` and `POST /api/agent`; the proxy strips the
+`/api` prefix before forwarding the request.
+
+## Validation
+
+```bash
+npm run build
+npm run lint
+```
+
+## Integration notes
+
+- Live mode sends Message Envelopes and validates response correlation fields.
+- Preview mode uses static sample data; it does not call the Agent and is not evidence
+  of cross-team integration.
+- Side-effect capabilities use an `Idempotency-Key`; retries reuse the same key.
+- Automatic retry is limited to transport failures and retryable HTTP status plus
+  transient Agent error code combinations. Business errors are not retried.
+- Procurement preview uses canonical Supplier/Plan field names: `price`,
+  `lead_time`, `source_agent`, `estimated_delivery`, and `offer_timestamp`.
