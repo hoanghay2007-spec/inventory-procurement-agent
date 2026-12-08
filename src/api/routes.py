@@ -12,7 +12,7 @@ from src.distributed.config import settings
 
 
 router = APIRouter()
-logger = configure_logging()
+logger = configure_logging(settings.log_level)
 AGENT_ID = settings.agent_id
 
 
