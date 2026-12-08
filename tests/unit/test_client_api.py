@@ -752,18 +752,29 @@ def test_empty_backoff_is_allowed_when_retries_disabled():
     client.close()
 
 
-@pytest.mark.parametrize("key", ["", "   ", None])
-def test_side_effect_operation_always_sends_valid_idempotency_key(key):
+def test_side_effect_operation_generates_idempotency_key_when_omitted():
     captured: list = []
     client = InventoryAgentClient(
         transport=httpx.MockTransport(
             _responder(200, "SUCCESS", {"reservation": {"status": "HELD"}}, captured)
         )
     )
-    kwargs = {} if key is None else {"idempotency_key": key}
-    client.call("reserve_stock", {"product": "PHY-LAB-01", "quantity": 1}, **kwargs)
+    client.call("reserve_stock", {"product": "PHY-LAB-01", "quantity": 1})
     sent_request, _ = captured[0]
     assert sent_request.headers.get("Idempotency-Key", "").strip()
+
+
+@pytest.mark.parametrize("key", ["", "   "])
+def test_blank_idempotency_key_is_rejected_for_side_effect_operation(key):
+    client = InventoryAgentClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+    )
+    with pytest.raises(ValueError, match="idempotency_key"):
+        client.call(
+            "reserve_stock",
+            {"product": "PHY-LAB-01", "quantity": 1},
+            idempotency_key=key,
+        )
 
 
 def test_whitespace_idempotency_key_is_rejected_for_read_operation():
