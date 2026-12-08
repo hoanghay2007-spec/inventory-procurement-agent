@@ -722,3 +722,148 @@ def test_fault_harness_timeout_is_deterministic():
     err = fault_harness.scenario_timeout(timeout=0.05, server_delay=0.25)
     assert err is not None
     assert err.error_code == "TIMEOUT"
+
+# ---------------------------------------------------------------------------
+# Regression tests for configuration, idempotency and retry edge cases
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"timeout": 0},
+        {"timeout": -1},
+        {"timeout": True},
+        {"max_retries": -1},
+        {"max_retries": 1.5},
+        {"max_retries": True},
+        {"backoff_seconds": (-0.1,)},
+        {"backoff_seconds": (0.5, -1)},
+        {"backoff_seconds": ()},
+    ],
+)
+def test_client_rejects_invalid_configuration(kwargs):
+    with pytest.raises(ValueError):
+        InventoryAgentClient(**kwargs)
+
+
+def test_empty_backoff_is_allowed_when_retries_disabled():
+    client = InventoryAgentClient(max_retries=0, backoff_seconds=())
+    client.close()
+
+
+@pytest.mark.parametrize("key", ["", "   ", None])
+def test_side_effect_operation_always_sends_valid_idempotency_key(key):
+    captured: list = []
+    client = InventoryAgentClient(
+        transport=httpx.MockTransport(
+            _responder(200, "SUCCESS", {"reservation": {"status": "HELD"}}, captured)
+        )
+    )
+    kwargs = {} if key is None else {"idempotency_key": key}
+    client.call("reserve_stock", {"product": "PHY-LAB-01", "quantity": 1}, **kwargs)
+    sent_request, _ = captured[0]
+    assert sent_request.headers.get("Idempotency-Key", "").strip()
+
+
+def test_whitespace_idempotency_key_is_rejected_for_read_operation():
+    client = InventoryAgentClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={})
+        )
+    )
+    with pytest.raises(ValueError, match="idempotency_key"):
+        client.call("check_availability", {"product": "A", "quantity": 1}, idempotency_key="   ")
+
+
+def test_http_500_with_timeout_error_code_is_not_retried():
+    calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        body = json.loads(request.content)
+        return httpx.Response(
+            500,
+            json={
+                "message_id": "msg-resp",
+                "conversation_id": body["conversation_id"],
+                "trace_id": body["trace_id"],
+                "reply_to": body["message_id"],
+                "from": "inventory-agent",
+                "to": body["from"],
+                "type": "response",
+                "status": "ERROR",
+                "payload": {"error": {"error_code": "TIMEOUT", "message": "internal timeout"}},
+            },
+        )
+
+    client = InventoryAgentClient(
+        transport=httpx.MockTransport(handler),
+        max_retries=3,
+        backoff_seconds=(0, 0, 0),
+    )
+    with pytest.raises(AgentError) as excinfo:
+        client.call("reserve_stock", {"product": "PHY-LAB-01", "quantity": 1})
+    assert excinfo.value.error_code == "TIMEOUT"
+    assert calls["count"] == 1
+
+
+def test_http_503_with_retryable_error_envelope_is_retried():
+    calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        body = json.loads(request.content)
+        if calls["count"] == 1:
+            return httpx.Response(
+                503,
+                json={
+                    "message_id": "msg-resp",
+                    "conversation_id": body["conversation_id"],
+                    "trace_id": body["trace_id"],
+                    "reply_to": body["message_id"],
+                    "from": "inventory-agent",
+                    "to": body["from"],
+                    "type": "response",
+                    "status": "ERROR",
+                    "payload": {"error": {"error_code": "AGENT_UNAVAILABLE", "message": "unavailable"}},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "message_id": "msg-resp-2",
+                "conversation_id": body["conversation_id"],
+                "trace_id": body["trace_id"],
+                "reply_to": body["message_id"],
+                "from": "inventory-agent",
+                "to": body["from"],
+                "type": "response",
+                "status": "SUCCESS",
+                "payload": {"ok": True},
+            },
+        )
+
+    client = InventoryAgentClient(
+        transport=httpx.MockTransport(handler),
+        max_retries=1,
+        backoff_seconds=(0,),
+    )
+    result = client.call("check_availability", {"product": "A", "quantity": 1})
+    assert result.status == "SUCCESS"
+    assert calls["count"] == 2
+
+
+def test_request_envelope_must_not_contain_response_status():
+    body = {
+        "message_id": "msg-1",
+        "conversation_id": "conv-1",
+        "trace_id": "trace-1",
+        "from": "client",
+        "to": "inventory-agent",
+        "type": "request",
+        "status": "SUCCESS",
+        "payload": {"capability": "check_availability", "input": {"product": "A"}},
+    }
+    with pytest.raises(ProtocolError, match="must not contain 'status'"):
+        MessageEnvelope.from_wire(body)
