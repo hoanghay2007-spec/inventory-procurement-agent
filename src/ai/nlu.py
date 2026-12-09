@@ -89,9 +89,9 @@ def _resolve_quantity(text: str, llm: LLMExtraction | None,
             notes.append(f"LLM đọc số lượng {llm.quantity}, luật đọc {quantities[0]}: dùng luật")
         return quantities[0], None
     if len(quantities) > 1:
-        if llm and llm.quantity in quantities:
-            return llm.quantity, None
-        return None, _clarify("MISSING_QUANTITY", f"Bạn cần số lượng bao nhiêu ({quantities})?",
+        # Không để LLM tự chọn giữa nhiều số lượng không gắn rõ với từng Product.
+        # Việc chọn một con số có thể làm thay đổi ý nghĩa business request.
+        return None, _clarify("MISSING_QUANTITY", f"Bạn cần xác nhận số lượng nào ({quantities})?",
                               ["quantity"])
     if llm and llm.quantity:
         notes.append(f"LLM đọc số lượng {llm.quantity} nhưng câu không có ngữ cảnh rõ: hỏi lại")
