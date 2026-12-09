@@ -15,7 +15,8 @@ load_dotenv()
 
 @dataclass(frozen=True)
 class Settings:
-    agent_id: str = os.getenv("AGENT_ID", "inventory-agent")
+    # Must match the Agent ID activated in the shared Registry.
+    agent_id: str = os.getenv("AGENT_ID", "inventory-agent-")
     log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
     identity_url: str = os.getenv("IDENTITY_URL", "https://identity.truongson.dev").rstrip("/")
     broker_url: str = os.getenv("BROKER_URL", "").rstrip("/")
