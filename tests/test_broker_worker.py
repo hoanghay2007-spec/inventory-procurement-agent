@@ -56,7 +56,7 @@ async def test_valid_request_sends_response_then_acks_success(
     await worker._process(request_message())
 
     handler.assert_called_once_with(
-        "search_product", {"sku": "SKU-001"}
+        "search_product", {"sku": "SKU-001"}, idempotency_key=None
     )
     broker.send.assert_awaited_once()
     send_args = broker.send.await_args.kwargs
@@ -133,7 +133,7 @@ async def test_send_failure_does_not_ack_message(
     monkeypatch.setattr(
         worker_module,
         "handle_request",
-        lambda capability, data: {"result": "MOCK"},
+        lambda capability, data, *, idempotency_key=None: {"result": "MOCK"},
     )
     broker.send.side_effect = RuntimeError("temporary broker failure")
 
@@ -211,7 +211,7 @@ async def test_message_without_message_id_cannot_be_acked(
 async def test_handler_failure_is_failed_acked(
     broker, config, monkeypatch
 ):
-    def failing_handler(capability, data):
+    def failing_handler(capability, data, *, idempotency_key=None):
         raise ValueError("unsupported capability")
 
     monkeypatch.setattr(
@@ -232,12 +232,66 @@ async def test_ack_failure_after_response_send_does_not_resend_response(
     monkeypatch.setattr(
         worker_module,
         "handle_request",
-        lambda capability, data: {"result": "MOCK"},
+        lambda capability, data, *, idempotency_key=None: {"result": "MOCK"},
     )
     broker.ack.side_effect = RuntimeError("ACK unavailable")
 
     worker = BrokerWorker(broker=broker, config=config)
     await worker._process(request_message())
 
+    broker.send.assert_awaited_once()
+    broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
+async def test_broker_side_effect_without_payload_key_is_rejected(
+    broker, config, monkeypatch
+):
+    """Side effects without a business key fail closed."""
+    from src.common.handler import RequestDispatcher
+    from src.reservation.handlers import handle_reserve_stock
+
+    dispatcher = RequestDispatcher()
+    dispatcher.register("reserve_stock", handle_reserve_stock)
+    monkeypatch.setattr(worker_module, "handle_request", dispatcher.dispatch)
+
+    worker = BrokerWorker(broker=broker, config=config)
+    await worker._process(
+        request_message(
+            payload={
+                "capability": "reserve_stock",
+                "input": {"product_id": "SKU-001", "quantity": 1},
+            }
+        )
+    )
+
+    # Handler validates the missing key before opening a DB session.
+    broker.send.assert_not_awaited()
+    broker.ack.assert_awaited_once_with("msg-001", "failed")
+
+
+@pytest.mark.anyio
+async def test_broker_side_effect_passes_payload_key_to_dispatcher(
+    broker, config, monkeypatch
+):
+    handler = Mock(return_value={"reservation_id": "res-001"})
+    monkeypatch.setattr(worker_module, "handle_request", handler)
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(
+        request_message(
+            payload={
+                "capability": "reserve_stock",
+                "input": {"product_id": "SKU-001", "quantity": 1},
+                "idempotency_key": "reserve-order-123",
+            }
+        )
+    )
+
+    handler.assert_called_once_with(
+        "reserve_stock",
+        {"product_id": "SKU-001", "quantity": 1},
+        idempotency_key="reserve-order-123",
+    )
     broker.send.assert_awaited_once()
     broker.ack.assert_awaited_once_with("msg-001", "success")

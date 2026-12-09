@@ -57,11 +57,19 @@ Một business operation phải sử dụng cùng key khi retry.
 
 ### 3.2. Broker Message
 
-Đối với Broker communication, Idempotency-Key phải được truyền qua metadata hoặc payload theo contract tích hợp.
+Đối với Broker communication, truyền `idempotency_key` bên trong `payload` nghiệp vụ:
 
-Không mặc định `message_id` là `Idempotency-Key`.
+```json
+{
+  "capability": "reserve_stock",
+  "input": {"product_id": "P001", "quantity": 2},
+  "idempotency_key": "reserve-order-001"
+}
+```
 
-Cách biểu diễn key trong Broker Transport Message cần được TV3 xác nhận với Broker Infra trước khi triển khai.
+Lựa chọn này tuân theo Broker guide: Broker envelope có các trường transport cố định (`message_id`, `timestamp`, `from`, `to`, `type`, `payload`), còn nội dung `payload` do các Agent teams tự thống nhất. Không bổ sung trường mới vào Broker envelope hoặc HTTP transport header.
+
+Không mặc định `message_id` là `Idempotency-Key`. Sender phải giữ nguyên `idempotency_key` khi retry cùng business operation; Receiver chuyển key từ `payload` xuống business handler.
 
 ### 3.3. Key Rules
 
