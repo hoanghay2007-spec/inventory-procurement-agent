@@ -63,6 +63,18 @@ def test_tv4_search_and_check_availability_via_agent_api() -> None:
             assert r_404.json()["status"] == "ERROR"
             assert r_404.json()["payload"]["error"]["code"] == "PRODUCT_NOT_FOUND"
 
+            # Reservation ProductNotFoundError exposes details, not product_id.
+            # The API adapter must preserve the agreed 404 envelope without raising
+            # while evaluating a fallback value.
+            r_reserve_404 = client.post(
+                "/agent",
+                headers={"Idempotency-Key": f"api-missing-{uuid4().hex}"},
+                json=_envelope("reserve_stock", {"product": "SKU-404-NONE", "quantity": 1}),
+            )
+            assert r_reserve_404.status_code == 404
+            assert r_reserve_404.json()["status"] == "ERROR"
+            assert r_reserve_404.json()["payload"]["error"]["code"] == "PRODUCT_NOT_FOUND"
+
 
 def test_tv4_reserve_replay_conflict_fulfill_and_cancel_via_agent_api() -> None:
     """Kiểm thử toàn bộ vòng đời reserve -> replay -> conflict -> fulfill & cancel qua HTTP."""
