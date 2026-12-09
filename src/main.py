@@ -135,6 +135,11 @@ async def lifespan(app: FastAPI):
                     extra={"event": "broker_worker_failed"},
                 )
 
+        # Stop accepting Broker work before removing TV4 handlers.
+        # Otherwise an in-flight poll during shutdown could fall back to the mock dispatcher.
+        if tv4_registered:
+            unregister_tv4_handlers(dispatcher)
+
         # 2. Close Broker HTTP client.
         if broker_client is not None:
             try:
