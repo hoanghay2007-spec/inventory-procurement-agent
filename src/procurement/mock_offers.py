@@ -55,7 +55,7 @@ def generate_offers(
             continue
         missing = [field for field in OFFER_FIELDS if field not in template]
         if missing:
-            raise ValueError(f"offer_templates[{index}] thiếu field: {\", \".join(missing)}")
+            raise ValueError(f"offer_templates[{index}] thiếu field: {", ".join(missing)}")
         age_seconds = template.get("age_seconds")
         if isinstance(age_seconds, bool) or not isinstance(age_seconds, int):
             raise ValueError(f"offer_templates[{index}].age_seconds phải là số nguyên")
