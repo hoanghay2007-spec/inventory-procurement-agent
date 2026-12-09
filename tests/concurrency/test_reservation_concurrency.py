@@ -390,13 +390,25 @@ def test_expiration_sweep_snapshot_survives_concurrent_status_changes() -> None:
                 )
             db.commit()
 
-        # Simulate another worker completing the first candidate after the
-        # sweep candidate snapshot would have been taken.
+        # Simulate a concurrent terminal transition before the sweep:
+        # the completed row must not affect processing of the remaining IDs.
         with get_db_session() as db:
             first = reservations[0]
-            ReservationService(db).cancel_reservation(
-                first.reservation_id, idempotency_key=f"snap-cancel-{uuid4().hex}"
+            db.execute(
+                text(
+                    "UPDATE reservations SET status = 'CANCELLED' "
+                    "WHERE reservation_id = :rid"
+                ),
+                {"rid": first.reservation_id},
             )
+            db.execute(
+                text(
+                    "UPDATE inventory SET reserved = reserved - 2 "
+                    "WHERE product_id = :pid"
+                ),
+                {"pid": sku},
+            )
+            db.commit()
 
         with get_db_session() as db:
             expired = ReservationService(db).expire_overdue_reservations(
