@@ -672,75 +672,45 @@ class ReservationService:
         self, batch_size: int = 50, max_batches: int = 100
     ) -> int:
         """
-        Startup sweep theo batch ngắn với keyset cursor (P1.4):
-        - Quét theo cursor (expires_at, reservation_id) và giới hạn max_batches để bảo đảm
-          luôn có tiến triển và không lặp vô hạn khi nhiều worker sweep đồng thời.
-        - Mỗi candidate được lock theo thứ tự `inventory` -> `reservations` trong transaction
-          ngắn riêng biệt và kiểm tra lại trạng thái HELD trước khi giải phóng tồn kho.
+        Startup sweep theo batch hữu hạn:
+        - Chụp snapshot các reservation HELD đã quá hạn tại một cutoff cố định.
+        - Candidate ID được giữ ổn định trong suốt sweep, tránh keyset cursor bỏ sót
+          bản ghi khi status thay đổi đồng thời bởi một worker khác.
+        - Mỗi reservation được re-check dưới lock theo thứ tự inventory -> reservations.
+        - max_batches giới hạn số batch và do đó giới hạn số candidate được xử lý.
         """
         validated_batch = _validate_positive_int(batch_size, "batch_size")
         validated_max_batches = _validate_positive_int(max_batches, "max_batches")
-        expired_count = 0
         sweep_cutoff = _utc_now()
-        cursor_expires_at: datetime | None = None
-        cursor_res_id: str | None = None
 
-        for _ in range(validated_max_batches):
-            if cursor_expires_at is None:
-                candidates = (
-                    self._db.execute(
-                        text(
-                            """
-                            SELECT reservation_id, expires_at
-                            FROM reservations
-                            WHERE status = 'HELD' AND expires_at <= :cutoff
-                            ORDER BY expires_at ASC, reservation_id ASC
-                            LIMIT :batch_size
-                            """
-                        ),
-                        {"cutoff": sweep_cutoff, "batch_size": validated_batch},
-                    )
-                    .mappings()
-                    .all()
-                )
-            else:
-                candidates = (
-                    self._db.execute(
-                        text(
-                            """
-                            SELECT reservation_id, expires_at
-                            FROM reservations
-                            WHERE status = 'HELD'
-                              AND expires_at <= :cutoff
-                              AND (
-                                  expires_at > :cursor_exp
-                                  OR (expires_at = :cursor_exp AND reservation_id > :cursor_id)
-                              )
-                            ORDER BY expires_at ASC, reservation_id ASC
-                            LIMIT :batch_size
-                            """
-                        ),
-                        {
-                            "cutoff": sweep_cutoff,
-                            "cursor_exp": cursor_expires_at,
-                            "cursor_id": cursor_res_id,
-                            "batch_size": validated_batch,
-                        },
-                    )
-                    .mappings()
-                    .all()
-                )
-            self._db.commit()
+        # Snapshot IDs once. Concurrent workers may change status afterwards,
+        # but they cannot shift the pagination window and hide earlier IDs.
+        candidate_ids = (
+            self._db.execute(
+                text(
+                    """
+                    SELECT reservation_id
+                    FROM reservations
+                    WHERE status = 'HELD' AND expires_at <= :cutoff
+                    ORDER BY expires_at ASC, reservation_id ASC
+                    LIMIT :max_candidates
+                    """
+                ),
+                {
+                    "cutoff": sweep_cutoff,
+                    "max_candidates": validated_batch * validated_max_batches,
+                },
+            )
+            .scalars()
+            .all()
+        )
+        self._db.commit()
 
-            if not candidates:
-                break
-
-            last_candidate = candidates[-1]
-            cursor_expires_at = last_candidate["expires_at"]
-            cursor_res_id = str(last_candidate["reservation_id"])
-
-            for candidate in candidates:
-                res_id = str(candidate["reservation_id"])
+        expired_count = 0
+        for offset in range(0, len(candidate_ids), validated_batch):
+            batch_ids = candidate_ids[offset : offset + validated_batch]
+            for candidate_id in batch_ids:
+                res_id = str(candidate_id)
 
                 def _expire_one(target_id: str = res_id) -> bool:
                     current_now = _utc_now()
@@ -749,14 +719,13 @@ class ReservationService:
                     except ReservationNotFoundError:
                         self._db.commit()
                         return False
-                    did_expire = self._expire_locked_reservation(target_id, row, current_now)
+                    did_expire = self._expire_locked_reservation(
+                        target_id, row, current_now
+                    )
                     self._db.commit()
                     return did_expire
 
                 if self._run_with_deadlock_retry(_expire_one):
                     expired_count += 1
-
-            if len(candidates) < validated_batch:
-                break
 
         return expired_count
