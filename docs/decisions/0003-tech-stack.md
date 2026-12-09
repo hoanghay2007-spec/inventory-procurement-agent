@@ -64,11 +64,12 @@ Quy định:
 
 Thông tin cấu hình được đặt trong `.env`, không hard-code:
 
-'''env
+```env
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen2.5:3b
 OLLAMA_TIMEOUT=20
-'''
+```
+
 
 Không commit API key, credential hoặc secret vào Git.
 
