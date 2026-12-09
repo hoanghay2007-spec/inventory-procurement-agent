@@ -15,6 +15,9 @@ from src.distributed.config import settings
 from src.distributed.identity import IdentityTokenClient
 from src.distributed.broker import BrokerClient
 from src.distributed.worker import BrokerWorker
+from src.distributed.registry import RegistryClient
+from src.distributed.pending_requests import PendingRequestManager
+from src.distributed.broker_agent_client import BrokerAgentClient
 
 
 
@@ -23,8 +26,12 @@ async def lifespan(app: FastAPI):
     worker_task = None
     token_client = None
     broker_client = None
+    registry_client = None
+    pending_requests = None
 
     app.state.broker_worker = None
+    app.state.broker_agent_client = None
+    app.state.pending_requests = None
 
     try:
         if settings.broker_worker_enabled:
@@ -34,7 +41,22 @@ async def lifespan(app: FastAPI):
             await token_client.start()
 
             broker_client = BrokerClient(token_client, settings)
-            worker = BrokerWorker(broker_client, settings)
+            registry_client = RegistryClient(settings)
+            pending_requests = PendingRequestManager(settings)
+            broker_agent_client = BrokerAgentClient(
+                registry=registry_client,
+                broker=broker_client,
+                pending=pending_requests,
+                config=settings,
+            )
+            worker = BrokerWorker(
+                broker_client,
+                settings,
+                response_handler=pending_requests.handle_response,
+            )
+
+            app.state.broker_agent_client = broker_agent_client
+            app.state.pending_requests = pending_requests
 
             app.state.broker_worker = worker
 
@@ -100,7 +122,14 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Failed to close BrokerClient")
 
-        # 3. Close Identity HTTP client.
+        # 3. Close Registry discovery HTTP client.
+        if registry_client is not None:
+            try:
+                await registry_client.close()
+            except Exception:
+                logger.exception("Failed to close RegistryClient")
+
+        # 4. Close Identity HTTP client.
         if token_client is not None:
             try:
                 await token_client.close()
@@ -108,6 +137,8 @@ async def lifespan(app: FastAPI):
                 logger.exception("Failed to close IdentityTokenClient")
 
         app.state.broker_worker = None
+        app.state.broker_agent_client = None
+        app.state.pending_requests = None
 
         logger.info(
             "Inventory Agent shutdown completed",
