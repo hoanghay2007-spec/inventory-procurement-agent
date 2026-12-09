@@ -1,14 +1,18 @@
 {
-  "version": "2.0",
-  "description": "Supplier dataset cho Mock Supplier Agent (synthetic, chỉ dùng development). Field theo docs/contracts/supplier-offer.md. Owner: TV2.",
+  "version": "2.1",
+  "description": "Supplier dataset cho Mock Supplier Agent (synthetic, chỉ dùng development/test). Offer sinh ra theo docs/contracts/supplier-offer.md. Owner: TV2.",
   "currency": "VND",
   "how_to_use": [
-    "Mock Supplier sinh Supplier Offer đúng 8 field của contract: supplier_id, product_id, price, available_stock, lead_time, timestamp, TTL, source_agent.",
-    "timestamp = now - age_seconds (một giá trị now cho cả request); age_seconds âm nghĩa là timestamp ở tương lai.",
-    "source_agent = agent_id của Mock Supplier (vd. mock-supplier-agent).",
-    "price: VND cho một sản phẩm; lead_time: ngày lịch; TTL: giây.",
-    "age_seconds và test_note là field nội bộ của dataset, KHÔNG được gửi ra ngoài trong Supplier Offer.",
-    "test_scenarios dùng cho unit test của Procurement Planner; deadline = now + deadline_days_from_now ngày."
+    "Root 'version' là version của DATASET, root 'currency' (VND) là metadata của dataset; cả hai KHÔNG được đưa vào Supplier Offer.",
+    "Mock Supplier sinh Offer theo whitelist đúng 8 field canonical: supplier_id, product_id, price, available_stock, lead_time, timestamp, TTL, source_agent.",
+    "age_seconds và test_note là metadata nội bộ của template, KHÔNG được đưa vào Offer.",
+    "Mỗi request dùng MỘT evaluation now (UTC) và MỘT source_agent cố định (vd. mock-supplier-agent).",
+    "timestamp = now - age_seconds (UTC). Cùng age_seconds -> cùng timestamp, nên hai template giống nhau tạo cùng identity_key (source_agent, supplier_id, product_id, timestamp).",
+    "age_seconds âm nghĩa là timestamp ở tương lai: -299 = now + 4:59, -300 = now + 5:00 (vẫn chấp nhận), -301 = now + 5:01 (bị loại), -1200 = now + 20:00.",
+    "price: VND cho một sản phẩm; lead_time: số chu kỳ 24 giờ; TTL: giây.",
+    "test_scenarios: deadline = now + deadline_days_from_now x 24 giờ (UTC), dùng cùng now với Offer; estimated_delivery == deadline được chấp nhận.",
+    "unique_offers_after_dedup: số Offer còn lại sau bước gộp duplicate, trước feasibility.",
+    "Kết quả mong đợi của scenario được kiểm chứng bằng unit test của Procurement Planner (PR implementation riêng)."
   ],
   "suppliers": [
     {
@@ -151,7 +155,37 @@
       "lead_time": 1,
       "TTL": 86400,
       "age_seconds": -1200,
-      "test_note": "SC6: FUTURE_TIMESTAMP (timestamp ở tương lai 20 phút) - rẻ hơn nhưng phải bị loại"
+      "test_note": "SC6: FUTURE_TIMESTAMP (now + 20:00) - rẻ hơn nhưng phải bị loại"
+    },
+    {
+      "supplier_id": "supplier-A",
+      "product_id": "REF-PHY-01",
+      "price": 45000,
+      "available_stock": 40,
+      "lead_time": 2,
+      "TTL": 86400,
+      "age_seconds": -299,
+      "test_note": "SC6: timestamp = now + 4:59 -> chấp nhận (không bị loại)"
+    },
+    {
+      "supplier_id": "supplier-C",
+      "product_id": "REF-PHY-01",
+      "price": 46000,
+      "available_stock": 40,
+      "lead_time": 2,
+      "TTL": 86400,
+      "age_seconds": -300,
+      "test_note": "SC6: timestamp = now + 5:00 -> chấp nhận (đúng ngưỡng, không bị loại)"
+    },
+    {
+      "supplier_id": "supplier-D",
+      "product_id": "REF-PHY-01",
+      "price": 30000,
+      "available_stock": 40,
+      "lead_time": 2,
+      "TTL": 86400,
+      "age_seconds": -301,
+      "test_note": "SC6: timestamp = now + 5:01 -> FUTURE_TIMESTAMP"
     },
     {
       "supplier_id": "supplier-A",
@@ -161,7 +195,7 @@
       "lead_time": 3,
       "TTL": 86400,
       "age_seconds": 3600,
-      "test_note": "SC7: bản 1 của offer trùng hoàn toàn"
+      "test_note": "SC7: bản 1 của offer trùng hoàn toàn; cùng age_seconds nên cùng timestamp khi Mock dùng một now"
     },
     {
       "supplier_id": "supplier-A",
@@ -171,7 +205,7 @@
       "lead_time": 3,
       "TTL": 86400,
       "age_seconds": 3600,
-      "test_note": "SC7: bản 2 trùng hoàn toàn bản 1 -> duplicate, chỉ xử lý một lần"
+      "test_note": "SC7: bản 2 trùng hoàn toàn bản 1 -> duplicate, chỉ xử lý một lần; cùng age_seconds nên cùng timestamp khi Mock dùng một now"
     },
     {
       "supplier_id": "supplier-D",
@@ -191,7 +225,7 @@
       "lead_time": 1,
       "TTL": 86400,
       "age_seconds": 3600,
-      "test_note": "SC8: trùng khóa với bản dưới nhưng khác price -> CONFLICTING_OFFER"
+      "test_note": "SC8: trùng khóa với bản dưới nhưng khác price -> CONFLICTING_OFFER; cùng source_agent, supplier_id, product_id, age_seconds với bản kia"
     },
     {
       "supplier_id": "supplier-D",
@@ -201,7 +235,7 @@
       "lead_time": 1,
       "TTL": 86400,
       "age_seconds": 3600,
-      "test_note": "SC8: trùng khóa với bản trên nhưng khác price -> CONFLICTING_OFFER"
+      "test_note": "SC8: trùng khóa với bản trên nhưng khác price -> CONFLICTING_OFFER; cùng source_agent, supplier_id, product_id, age_seconds với bản kia"
     },
     {
       "supplier_id": "supplier-C",
@@ -251,7 +285,7 @@
       "lead_time": 4,
       "TTL": 86400,
       "age_seconds": 3600,
-      "test_note": ""
+      "test_note": "SC10: lead_time 4 > deadline 3 x 24h -> MISSES_DEADLINE"
     },
     {
       "supplier_id": "supplier-A",
@@ -261,7 +295,7 @@
       "lead_time": 3,
       "TTL": 86400,
       "age_seconds": 3600,
-      "test_note": ""
+      "test_note": "SC10: lead_time 3 = deadline 3 x 24h -> estimated_delivery == deadline, chấp nhận -> được chọn"
     },
     {
       "supplier_id": "supplier-C",
@@ -373,10 +407,17 @@
         "selected_supplier": "supplier-B",
         "total_cost": 588000,
         "rejected": {
+          "supplier-D": [
+            "FUTURE_TIMESTAMP"
+          ],
           "supplier-E": [
             "FUTURE_TIMESTAMP"
           ]
-        }
+        },
+        "not_rejected": [
+          "supplier-A",
+          "supplier-C"
+        ]
       }
     },
     {
@@ -390,7 +431,7 @@
         "feasible": true,
         "selected_supplier": "supplier-D",
         "total_cost": 732000,
-        "unique_offers": 2
+        "unique_offers_after_dedup": 2
       }
     },
     {
@@ -408,6 +449,9 @@
           "supplier-D": [
             "CONFLICTING_OFFER"
           ]
+        },
+        "rejected_count_for_supplier": {
+          "supplier-D": 1
         }
       }
     },
@@ -425,6 +469,24 @@
         "rejected": {
           "supplier-E": [
             "SUPERSEDED"
+          ]
+        }
+      }
+    },
+    {
+      "id": "SC10",
+      "product_id": "TXT-MATH-01",
+      "requested_quantity": 20,
+      "available_quantity": 3,
+      "deadline_days_from_now": 3,
+      "budget": null,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-A",
+        "total_cost": 969000,
+        "rejected": {
+          "supplier-B": [
+            "MISSES_DEADLINE"
           ]
         }
       }
