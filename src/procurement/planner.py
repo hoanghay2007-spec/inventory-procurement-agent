@@ -9,7 +9,7 @@ Owner: TV2.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import ValidationError
@@ -24,15 +24,6 @@ from src.procurement.schemas import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Lý do khiến Offer "không hợp lệ" (khác với hợp lệ nhưng không đáp ứng điều kiện).
-INVALID_REASONS: set[str] = {
-    "INVALID_OFFER",
-    "FUTURE_TIMESTAMP",
-    "PRODUCT_MISMATCH",
-    "CONFLICTING_OFFER",
-    "SUPERSEDED",
-}
 
 # Khi mọi Offer còn lại bị loại vì cùng một lý do -> reason tương ứng của Plan.
 SINGLE_REASON_TO_PLAN_REASON: dict[str, InfeasibleReason] = {
@@ -60,7 +51,7 @@ def _rejected_from_offer(offer: SupplierOffer, reasons: list[RejectReason]) -> R
     return RejectedOffer(
         supplier_id=offer.supplier_id,
         source_agent=offer.source_agent,
-        timestamp=offer.timestamp,
+        timestamp=offer.timestamp.astimezone(timezone.utc),
         reasons=reasons,
     )
 
@@ -78,71 +69,93 @@ def validate_offers(raw_offers: list[Any]) -> tuple[list[SupplierOffer], list[Re
     return valid, rejected
 
 
+def filter_clock_and_product(
+    offers: list[SupplierOffer], product_id: str, now: datetime,
+) -> tuple[list[SupplierOffer], list[RejectedOffer]]:
+    """Bước 2–3: loại FUTURE_TIMESTAMP rồi PRODUCT_MISMATCH, TRƯỚC khi gộp.
+
+    Nhờ vậy một Offer có timestamp tương lai hoặc sai Product không thể
+    "thay thế" (supersede) Offer hợp lệ cũ hơn của cùng Supplier.
+    """
+    kept: list[SupplierOffer] = []
+    rejected: list[RejectedOffer] = []
+    for offer in offers:
+        if offer.is_future(now):
+            rejected.append(_rejected_from_offer(offer, ["FUTURE_TIMESTAMP"]))
+        elif offer.product_id != product_id:
+            rejected.append(_rejected_from_offer(offer, ["PRODUCT_MISMATCH"]))
+        else:
+            kept.append(offer)
+    return kept, rejected
+
+
+def group_key(offer: SupplierOffer) -> tuple[str, str, str]:
+    """supplier-offer.md mục 8.2: (source_agent, supplier_id, product_id).
+
+    Có source_agent nên Offer từ hai Agent nguồn khác nhau không thay thế nhau.
+    """
+    return (offer.source_agent, offer.supplier_id, offer.product_id)
+
+
 def resolve_duplicates_and_conflicts(
     offers: list[SupplierOffer],
 ) -> tuple[list[SupplierOffer], list[RejectedOffer]]:
-    """Bước 2: duplicate, conflict và nhiều Offer cùng Supplier (supplier-offer.md mục 8).
+    """Bước 4–5: duplicate/conflict theo identity_key, rồi giữ bản mới nhất theo group_key.
 
-    - Trùng khóa + trùng nội dung: duplicate, giữ một bản.
-    - Trùng khóa + khác nội dung: conflict, loại tất cả bản của khóa đó.
-    - Cùng supplier_id + product_id: chỉ dùng timestamp mới nhất; bản cũ là SUPERSEDED.
-    - Nếu bản mới nhất của Supplier bị conflict: loại Supplier đó, không quay lại bản cũ.
+    - Trùng identity_key + trùng nội dung: duplicate, giữ một bản (không vào rejected_offers).
+    - Trùng identity_key + khác nội dung: conflict, loại mọi bản; một phần tử CONFLICTING_OFFER.
+    - Cùng group_key: chỉ dùng timestamp mới nhất; bản cũ là SUPERSEDED.
+    - Bản mới nhất của group bị conflict: loại cả group, không quay lại bản cũ.
     """
     rejected: list[RejectedOffer] = []
 
-    groups: dict[tuple, list[SupplierOffer]] = {}
+    by_identity: dict[tuple, list[SupplierOffer]] = {}
     for offer in offers:
-        groups.setdefault(offer.identity_key(), []).append(offer)
+        by_identity.setdefault(offer.identity_key(), []).append(offer)
 
-    unique: list[SupplierOffer] = []
-    conflicted_keys: set[tuple] = set()
-    for key, group in groups.items():
+    unique: dict[tuple, SupplierOffer] = {}
+    conflicted: set[tuple] = set()
+    for key, group in by_identity.items():
         first = group[0]
         if all(o == first for o in group):
             if len(group) > 1:
                 logger.info("Bỏ %d Offer duplicate của khóa %s", len(group) - 1, key)
-            unique.append(first)
+            unique[key] = first
         else:
             logger.warning("Conflict: %d Offer trùng khóa %s nhưng khác nội dung", len(group), key)
-            conflicted_keys.add(key)
+            conflicted.add(key)
             rejected.append(_rejected_from_offer(first, ["CONFLICTING_OFFER"]))
 
-    # Gom theo (supplier_id, product_id), gồm cả khóa bị conflict để biết bản nào mới nhất.
-    by_supplier: dict[tuple[str, str], list[tuple]] = {}
-    for key in list(groups):
-        _, supplier_id, product_id, _ = key
-        by_supplier.setdefault((supplier_id, product_id), []).append(key)
+    groups: dict[tuple[str, str, str], list[tuple]] = {}
+    for key, group in by_identity.items():
+        groups.setdefault(group_key(group[0]), []).append(key)
 
-    unique_by_key = {o.identity_key(): o for o in unique}
     candidates: list[SupplierOffer] = []
-    for keys in by_supplier.values():
+    for gkey, keys in groups.items():
         keys.sort(key=lambda k: k[3], reverse=True)          # timestamp giảm dần
-        newest = keys[0]
-        if newest in conflicted_keys:
-            logger.warning("Bản mới nhất của Supplier %s bị conflict: loại Supplier", newest[1])
-            older_keys = keys[1:]
+        newest, older = keys[0], keys[1:]
+        if newest in conflicted:
+            logger.warning("Bản mới nhất của %s bị conflict: không quay lại bản cũ", gkey)
         else:
-            candidates.append(unique_by_key[newest])
-            older_keys = keys[1:]
-        for k in older_keys:
-            if k in unique_by_key:
-                rejected.append(_rejected_from_offer(unique_by_key[k], ["SUPERSEDED"]))
+            candidates.append(unique[newest])
+        for k in older:
+            if k in unique:
+                rejected.append(_rejected_from_offer(unique[k], ["SUPERSEDED"]))
     return candidates, rejected
 
 
 def check_offer(
     offer: SupplierOffer,
-    product_id: str,
     shortage: int,
     now: datetime,
     deadline: datetime | None,
     budget: int | None,
 ) -> list[RejectReason]:
-    """Bước 3: trả danh sách lý do loại; danh sách rỗng nghĩa là Offer khả thi."""
-    if offer.is_future(now):
-        return ["FUTURE_TIMESTAMP"]
-    if offer.product_id != product_id:
-        return ["PRODUCT_MISMATCH"]
+    """Bước 6: xét ĐỦ 4 điều kiện, không dừng ở điều kiện đầu tiên.
+
+    Danh sách rỗng nghĩa là Offer khả thi. FUTURE_TIMESTAMP và PRODUCT_MISMATCH
+    đã được loại ở bước 2–3 (filter_clock_and_product).
+    """
     reasons: list[RejectReason] = []
     if not offer.is_fresh(now):
         reasons.append("STALE_OFFER")
@@ -155,32 +168,35 @@ def check_offer(
     return reasons
 
 
-def ranking_key(offer: SupplierOffer, shortage: int) -> tuple[int, int, str]:
-    """Bước 4: total_cost -> lead_time -> supplier_id (deterministic)."""
-    return (offer.price * shortage, offer.lead_time, offer.supplier_id)
+def ranking_key(offer: SupplierOffer, shortage: int) -> tuple[int, int, str, str]:
+    """Mục 4: total_cost -> lead_time -> supplier_id -> source_agent (deterministic)."""
+    return (offer.price * shortage, offer.lead_time, offer.supplier_id, offer.source_agent)
 
 
-def infeasible_reason(raw_count: int, rejected: list[RejectedOffer]) -> InfeasibleReason:
-    """Suy ra reason theo nhóm Offer còn lại như procurement-plan.md mục 5.3."""
+def infeasible_reason(raw_count: int, evaluated: list[list[RejectReason]]) -> InfeasibleReason:
+    """Mục 5.3: R = Offer thô, E = Offer vào bước 6, U = hợp mọi reason của E."""
     if raw_count == 0:
         return "NO_OFFERS"
-
-    # Invalid / superseded / conflicted offers do not represent failed
-    # feasibility constraints. Only constraint-rejected offers are considered.
-    remaining = [
-        item for item in rejected
-        if not any(reason in INVALID_REASONS for reason in item.reasons)
-    ]
-    if not remaining:
+    if not evaluated:
         return "NO_VALID_OFFERS"
-
-    reason_sets = {frozenset(item.reasons) for item in remaining}
-    if len(reason_sets) == 1:
-        only = next(iter(reason_sets))
-        if len(only) == 1:
-            single = next(iter(only))
-            return SINGLE_REASON_TO_PLAN_REASON[single]
+    union = {reason for reasons in evaluated for reason in reasons}
+    if len(union) == 1:
+        return SINGLE_REASON_TO_PLAN_REASON[next(iter(union))]
     return "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"
+
+
+def _null_last(value: Any) -> tuple[bool, Any]:
+    return (value is None, value if value is not None else "")
+
+
+def sort_rejected(rejected: list[RejectedOffer]) -> list[RejectedOffer]:
+    """Mục 5.4: supplier_id, source_agent, timestamp, reason đầu tiên; null xếp sau cùng."""
+    return sorted(rejected, key=lambda r: (
+        _null_last(r.supplier_id), _null_last(r.source_agent),
+        _null_last(r.timestamp), r.reasons[0],
+    ))
+
+
 def build_procurement_plan(
     product_id: str,
     requested_quantity: int,
@@ -216,17 +232,22 @@ def build_procurement_plan(
     if shortage <= 0:
         return None
 
-    valid, rejected = validate_offers(offers)
-    candidates, rejected_dup = resolve_duplicates_and_conflicts(valid)
+    valid, rejected = validate_offers(offers)                                  # bước 1
+    in_scope, rejected_scope = filter_clock_and_product(valid, product_id, now)  # bước 2–3
+    candidates, rejected_dup = resolve_duplicates_and_conflicts(in_scope)      # bước 4–5
+    rejected.extend(rejected_scope)
     rejected.extend(rejected_dup)
 
     feasible: list[SupplierOffer] = []
-    for offer in candidates:
-        reasons = check_offer(offer, product_id, shortage, now, deadline, budget)
+    evaluated: list[list[RejectReason]] = []                                   # tập E của mục 5.3
+    for offer in candidates:                                                   # bước 6
+        reasons = check_offer(offer, shortage, now, deadline, budget)
         if reasons:
+            evaluated.append(reasons)
             rejected.append(_rejected_from_offer(offer, reasons))
         else:
             feasible.append(offer)
+    rejected = sort_rejected(rejected)
 
     base = {
         "product_id": product_id,
@@ -237,7 +258,7 @@ def build_procurement_plan(
     }
 
     if not feasible:
-        reason = infeasible_reason(len(offers), rejected)
+        reason = infeasible_reason(len(offers), evaluated)
         logger.info("Procurement không khả thi cho %s: %s", product_id, reason)
         return ProcurementPlan(**base, feasible=False, reason=reason)
 
@@ -251,7 +272,7 @@ def build_procurement_plan(
         total_cost=total_cost,
         lead_time=best.lead_time,
         estimated_delivery=best.estimated_delivery(now),
-        offer_timestamp=best.timestamp,
+        offer_timestamp=best.timestamp.astimezone(timezone.utc),
     )
     logger.info("Chọn %s cho %s, total_cost=%d", best.supplier_id, product_id, total_cost)
     return ProcurementPlan(**base, feasible=True, selected_supplier=selected, total_cost=total_cost)
