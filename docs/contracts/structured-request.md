@@ -30,7 +30,7 @@ Các field tối thiểu theo phân công nhóm:
 | `product` | String | Yes | — | SKU hoặc Product Reference đã resolve |
 | `quantity` | Integer | Yes | — | Số lượng yêu cầu, phải lớn hơn 0 |
 | `deadline` | String / null | No | `null` | Thời hạn cần đáp ứng, biểu diễn datetime có timezone |
-| `budget` | Number / null | No | `null` | Ngân sách tối đa cho Procurement |
+| `budget` | Integer / null | No | `null` | Ngân sách tối đa cho Procurement, đơn vị VND |
 | `currency` | String | No | `VND` | Đơn vị tiền tệ; Core hiện chỉ hỗ trợ VND |
 | `allow_substitute` | Boolean | No | `false` | Cho phép đề xuất Product thay thế |
 | `require_reservation` | Boolean | No | `false` | Yêu cầu tạo Reservation nếu đủ toàn bộ số lượng |
@@ -66,11 +66,12 @@ Không thêm field `intent` vào Structured Request ở contract này. Loại ca
 
 ### 4.4. Budget và Currency
 
-- `budget` là optional; giá trị phải lớn hơn hoặc bằng 0.
+- `budget` là optional, kiểu **Integer VND**; giá trị phải lớn hơn hoặc bằng 0. Không làm tròn: giá trị không nguyên là không hợp lệ.
 - Omitted/null nghĩa là không đặt giới hạn Budget; `0` là ngân sách bằng 0, không phải không giới hạn.
 - Core hiện chỉ hỗ trợ `VND`; không tự chuyển đổi tiền tệ.
 - Nếu người dùng không cung cấp currency, dùng mặc định `VND`.
-- Currency không hỗ trợ hoặc không rõ ràng phải được validation/clarification, không tự diễn giải thành VND.
+- Currency không hỗ trợ hoặc không rõ ràng phải được validation/clarification, không tự diễn giải thành VND (`UNSUPPORTED_CURRENCY`).
+- Khi NLU đọc câu tiếng Việt: chỉ nhận khoản tiền có đơn vị rõ (vd. `2 triệu`, `500k`, `2.000.000đ`). Nhiều khoản tiền **khác nhau** trong cùng câu → không tự chọn, yêu cầu làm rõ (`AMBIGUOUS_BUDGET`). Cùng một khoản viết nhiều cách được coi là một.
 
 ### 4.5. Boolean và Constraints
 
@@ -99,6 +100,21 @@ Nếu thiếu `product` hoặc `quantity`, sai type hoặc vi phạm validation:
 - Không chuyển request chưa hợp lệ sang business processing.
 - Trả lỗi theo Error Model hiện hành, sử dụng `INVALID_REQUEST`.
 - Với Product mơ hồ, yêu cầu người dùng làm rõ; không tự chọn SKU.
+
+
+Lý do làm rõ do TV2 AI/NLU sinh ra (nội dung nghiệp vụ, không phải Error Code mới):
+
+| Lý do | Khi nào |
+|---|---|
+| `AMBIGUOUS_PRODUCT` | Mô tả khớp nhiều SKU |
+| `MISSING_PRODUCT` | Không xác định được Product |
+| `MISSING_QUANTITY` | Không có, hoặc có nhiều số lượng khác nhau |
+| `INVALID_QUANTITY` | Số lượng không phải Integer > 0 |
+| `AMBIGUOUS_DEADLINE` | Có ngày nhưng không có giờ |
+| `INVALID_DEADLINE` | Ngày/giờ không tồn tại hoặc đã qua |
+| `AMBIGUOUS_BUDGET` | Nhiều khoản tiền khác nhau |
+| `UNSUPPORTED_CURRENCY` | Tiền tệ khác VND |
+| `UNSUPPORTED_REQUEST` | Yêu cầu ngoài phạm vi hỗ trợ |
 
 Clarification là nội dung nghiệp vụ của TV2. Cách biểu diễn ra HTTP/Broker response phải tuân thủ API Contract, Error Model và Message Envelope của TV3; tài liệu này không định nghĩa một Envelope riêng.
 
