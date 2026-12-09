@@ -6,7 +6,7 @@ Tài liệu xác định Knowledge Item mà Inventory Agent học được từ 
 
 "Học" là cập nhật persistent memory có provenance, version và freshness; không fine-tune model.
 
-**Trạng thái:** DRAFT do TV2 đề xuất ngày 09/12/2026, chờ TV4 xác nhận phần persistence (mục 8, 9) trong PR. Quy tắc Supplier Offer (khóa nhận diện, duplicate, conflict, timestamp mới nhất) theo `supplier-offer.md` đã được TV2–TV3 xác nhận ngày 08/12/2026.
+**Trạng thái:** Contract đã được TV2 và TV4 thống nhất ngày 09/12/2026. Quy tắc Supplier Offer theo `supplier-offer.md` đã được TV2–TV3 xác nhận ngày 08/12/2026. Mọi thay đổi tiếp theo ảnh hưởng semantics hoặc persistence phải được hai Owner review.
 
 ## 2. Ownership
 
@@ -28,7 +28,7 @@ TV2 không truy cập Database trực tiếp; chỉ gọi các hàm persistence 
   "knowledge_id": "3f1c9e0a7b2d...",
   "knowledge_type": "supplier_offer",
   "subject_id": "PHY-LAB-01",
-  "lineage_key": "supplier_offer|PHY-LAB-01|supplier-agent-A|supplier-A",
+  "lineage_key": "<sha256-canonical-json-array>",
   "source_agent": "supplier-agent-A",
   "provenance": {
     "supplier_id": "supplier-A",
@@ -59,14 +59,14 @@ TV2 không truy cập Database trực tiếp; chỉ gọi các hàm persistence 
 
 | Field | Kiểu | Bắt buộc | Quy tắc |
 |---|---|---|---|
-| `knowledge_id` | String (64 ký tự hex) | Có | `sha256` của `knowledge_type|subject_id|source_agent|supplier_id|timestamp(UTC ISO)`. Cùng Offer gửi lại → cùng `knowledge_id` (idempotent) |
+| `knowledge_id` | String (64 ký tự hex) | Có | SHA-256 của canonical JSON array `[knowledge_type, subject_id, source_agent, supplier_id, timestamp_utc]`. Cùng Offer gửi lại → cùng `knowledge_id` (idempotent) |
 | `knowledge_type` | Enum | Có | Core: `supplier_offer` |
 | `subject_id` | String | Có | Với `supplier_offer`: `product_id` |
-| `lineage_key` | String | Có | `knowledge_type|subject_id|source_agent|supplier_id`; nhóm các phiên bản của cùng một nguồn tri thức |
+| `lineage_key` | String | Có | SHA-256 của canonical JSON array `[knowledge_type, subject_id, source_agent, supplier_id]`; nhóm các phiên bản của cùng một nguồn tri thức |
 | `source_agent` | String | Có | Agent cung cấp tri thức (provenance) |
 | `provenance` | Object | Có | `supplier_id` (String, bắt buộc), `capability` (String, bắt buộc), `trace_id` (String/null), `received_at` (Datetime UTC, bắt buộc) |
 | `content` | Object | Có | Với `supplier_offer`: đúng 8 field Supplier Offer, đã validate |
-| `content_hash` | String (64 hex) | Có | `sha256` của `content` dạng JSON chuẩn hóa (sort keys, không khoảng trắng); phân biệt duplicate và conflict |
+| `content_hash` | String (64 hex) | Có | SHA-256 của canonical JSON object `content`; phân biệt duplicate và conflict |
 | `version` | Integer ≥ 1 | Có | Tăng dần trong cùng `lineage_key` (mục 6). Không phải version của Supplier Offer |
 | `timestamp` | Datetime UTC | Có | Thời điểm nguồn phát hành/cập nhật tri thức (= `content.timestamp`) |
 | `TTL` | Integer > 0 | Có | Giây (= `content.TTL`) |
@@ -76,6 +76,21 @@ TV2 không truy cập Database trực tiếp; chỉ gọi các hàm persistence 
 | `status_reason` | Enum / null | Không | `null` khi `VALID`; `EXPIRED`, `SUPERSEDED` hoặc `CONFLICT` |
 
 `created_at`, `updated_at` là cột kỹ thuật do TV4 quản lý, không thuộc semantics.
+
+
+### 3.1. Canonical JSON và deterministic identity
+
+Mọi implementation TV2/TV4 phải dùng cùng quy tắc serialization trước khi hash:
+
+- Encoding UTF-8.
+- JSON object sort keys theo thứ tự từ điển.
+- Separators là `,` và `:` (không có whitespace thừa).
+- Identity input là JSON array với đúng thứ tự field được quy định trong bảng; không sort lại phần tử array.
+- Timestamp chuyển về UTC và serialize ISO-8601 với precision microsecond cố định, hậu tố `Z`.
+- Không cho phép NaN hoặc Infinity.
+- Hash SHA-256 trên byte UTF-8 đã serialize; biểu diễn bằng 64 ký tự hex lowercase.
+
+Quy tắc áp dụng cho `knowledge_id`, `lineage_key`, `content_hash`. Hai implementation phải có test vector chung. Không ghép field bằng delimiter như `|`.
 
 ## 4. Status
 
@@ -122,42 +137,70 @@ Không dùng Last-Write-Wins theo thứ tự nhận message; luôn so `timestamp
 - `expires_at = timestamp + TTL` (giây). Item còn hiệu lực khi `now < expires_at`.
 - `now` lấy từ đồng hồ Inventory Agent; các máy cần đồng bộ thời gian hệ thống. Ngưỡng 5 phút chỉ để phát hiện clock skew.
 
-## 8. Persistence (đề xuất cho TV4 xác nhận)
+## 8. Persistence – MySQL 8.0+ / InnoDB
 
-Gợi ý bảng `knowledge_items` (TV4 chọn kiểu cột theo DBMS):
+TV2 và TV4 thống nhất sử dụng **MySQL 8.0+ với InnoDB**. TV4 triển khai bảng trong `scripts/init_db.sql` bằng `CREATE TABLE IF NOT EXISTS ... ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`.
 
-| Cột | Gợi ý |
+### 8.1. Column mapping
+
+| Cột | Kiểu dữ liệu / ràng buộc |
 |---|---|
-| `knowledge_id` | VARCHAR(64), Primary Key |
-| `knowledge_type`, `subject_id`, `source_agent` | VARCHAR, NOT NULL |
-| `lineage_key` | VARCHAR(255), NOT NULL |
-| `provenance`, `content` | JSON/TEXT, NOT NULL |
-| `content_hash` | CHAR(64), NOT NULL |
-| `version` | INTEGER, NOT NULL |
-| `timestamp`, `expires_at` | DATETIME UTC, NOT NULL |
-| `ttl` (map field `TTL`) | INTEGER, NOT NULL |
-| `confidence` | REAL, NULL |
-| `status` | VARCHAR, NOT NULL, CHECK IN (`VALID`, `STALE`, `REVOKED`) |
-| `status_reason` | VARCHAR, NULL |
-| `created_at`, `updated_at` | DATETIME, do TV4 quản lý |
+| `knowledge_id` | `CHAR(64) PRIMARY KEY` |
+| `knowledge_type` | `VARCHAR(64) NOT NULL` |
+| `subject_id` | `VARCHAR(64) NOT NULL` |
+| `source_agent` | `VARCHAR(128) NOT NULL` |
+| `lineage_key` | `CHAR(64) NOT NULL` |
+| `content_hash` | `CHAR(64) NOT NULL` |
+| `provenance`, `content` | `JSON NOT NULL` |
+| `version` | `INT NOT NULL CHECK (version >= 1)` |
+| `ttl` | `INT NOT NULL CHECK (ttl > 0)`, map từ field `TTL` |
+| `timestamp`, `expires_at` | `DATETIME(6) NOT NULL`, UTC |
+| `created_at`, `updated_at` | `DATETIME(6) NOT NULL`, UTC, TV4 quản lý |
+| `confidence` | `DOUBLE NULL CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1))` |
+| `status` | `ENUM('VALID', 'STALE', 'REVOKED') NOT NULL` |
+| `status_reason` | `ENUM('EXPIRED', 'SUPERSEDED', 'CONFLICT') NULL` |
 
-Index gợi ý: `(knowledge_type, subject_id, status)`, `(lineage_key, status)`, `(status, expires_at)`.
+DB phải có CHECK constraint cho các cặp hợp lệ: `VALID/NULL`, `STALE/EXPIRED`, `REVOKED/SUPERSEDED`, `REVOKED/CONFLICT`.
 
-Bảo đảm "tối đa một `VALID` mỗi `lineage_key`": TV4 chọn cách phù hợp DBMS (partial unique index nếu DBMS hỗ trợ, hoặc khóa/điều kiện trong transaction).
+### 8.2. Unique constraints và indexes
+
+MySQL 8.0 không hỗ trợ partial unique index. Để ép bất biến tối đa một item `VALID` trên mỗi lineage ngay tại DB, dùng generated column:
+
+```sql
+active_lineage_key CHAR(64)
+GENERATED ALWAYS AS (
+    CASE WHEN status = 'VALID' THEN lineage_key ELSE NULL END
+) STORED,
+UNIQUE KEY uq_knowledge_one_valid_per_lineage (active_lineage_key),
+UNIQUE KEY uq_knowledge_lineage_version (lineage_key, version),
+KEY idx_knowledge_query (knowledge_type, subject_id, status, expires_at),
+KEY idx_knowledge_expire (status, expires_at)
+```
+
+Unique key trên `active_lineage_key` cho phép nhiều NULL đối với item không VALID nhưng chặn hai item VALID cùng lineage. Unique key `(lineage_key, version)` chặn trùng version khi concurrent insert.
+
+### 8.3. Transaction và concurrency
+
+- Các thao tác ghi chạy trong transaction InnoDB.
+- Deadlock/lock-timeout chỉ retry bounded với MySQL error code `1213` và `1205`; rollback transaction trước mỗi lần retry. Không retry vô hạn hoặc retry mọi loại DB error.
+- `replace_knowledge_item(old_knowledge_id, new_item)` phải kiểm tra đồng thời old ID, `lineage_key = new_item.lineage_key` và `status = 'VALID'`.
+- Replace gồm conditional UPDATE old sang `REVOKED/SUPERSEDED`, sau đó INSERT new trong cùng transaction. Nếu UPDATE có rowcount khác 1 hoặc INSERT gặp duplicate key/lỗi thì rollback toàn bộ và trả `False`; bản cũ không được mất trạng thái VALID.
+- `insert_knowledge_item` gặp duplicate key thì rollback và trả `False`; TV4 không tự sửa content hoặc tự đổi status. TV2 quyết định duplicate/conflict theo mục 6.
+- Khi replace trả `False`, TV2 đọc lại item theo ID và item VALID theo lineage, rồi áp dụng optimistic retry tối đa một lần.
 
 ## 9. Persistence Interface (TV4 cung cấp, TV2 gọi)
 
-Tham số/kết quả là `KnowledgeItem` (Pydantic model trong `src/knowledge/schemas.py` của TV2) hoặc dict cùng field.
+Tham số/kết quả dùng trực tiếp Pydantic model `KnowledgeItem` trong `src/knowledge/schemas.py` của TV2. DB lưu `DATETIME(6)` theo UTC; khi đọc phải gắn lại `timezone.utc`. Cột DB `ttl` map ngược chính xác về field `TTL`. TV2 cung cấp `KnowledgeItem`, `KnowledgeRepository` Protocol và semantics tests; TV4 cung cấp `MySQLKnowledgeRepository` tại `src/inventory/knowledge_repository.py` cùng bảng trong `scripts/init_db.sql`.
 
 | Hàm | Hành vi | Atomic |
 |---|---|---|
 | `insert_knowledge_item(item) -> bool` | Thêm item; `False` nếu `knowledge_id` đã tồn tại (không ghi đè) | Có |
-| `replace_knowledge_item(old_knowledge_id, new_item) -> bool` | Trong một transaction: chuyển old `VALID → REVOKED (SUPERSEDED)` **chỉ khi old còn `VALID`**, rồi thêm `new_item`. `False` và không thay đổi gì nếu old không còn `VALID` | Có |
-| `revoke_knowledge_item(knowledge_id, reason) -> bool` | `VALID → REVOKED` với `reason`; `False` nếu không còn `VALID` | Có |
-| `expire_overdue_knowledge_items(now) -> int` | `VALID → STALE (EXPIRED)` cho mọi item `expires_at <= now`; trả số item đã chuyển | Có |
+| `replace_knowledge_item(old_knowledge_id, new_item) -> bool` | Trong một transaction: chỉ chuyển old khi ID khớp, `lineage_key == new_item.lineage_key` và status là `VALID`; sau đó insert new. Nếu rowcount != 1 hoặc insert lỗi/duplicate key thì rollback toàn bộ và trả `False` | Có |
+| `revoke_knowledge_item(knowledge_id, reason) -> bool` | `VALID → REVOKED`; reason chỉ nhận `SUPERSEDED` hoặc `CONFLICT`; `False` nếu không còn `VALID` | Có |
+| `expire_overdue_knowledge_items(now: datetime | None = None) -> int` | `VALID → STALE (EXPIRED)` cho mọi item `expires_at <= now`; nếu không truyền now thì dùng UTC hiện tại; trả số item đã chuyển | Có |
 | `get_knowledge_item(knowledge_id) -> item \| None` | Đọc theo khóa chính | — |
 | `get_valid_item(lineage_key, now) -> item \| None` | Item `VALID` của lineage, `expires_at > now` | — |
-| `find_knowledge_items(knowledge_type, subject_id=None, status=None, source_agent=None, valid_at=None) -> list[item]` | Lọc theo tham số; `valid_at` = chỉ `VALID` và `expires_at > valid_at`; sắp xếp `timestamp` giảm dần | — |
+| `find_knowledge_items(knowledge_type, subject_id=None, status=None, source_agent=None, valid_at=None, limit: int = 100) -> list[item]` | Lọc theo tham số; `valid_at` = chỉ `VALID` và `expires_at > valid_at`; sắp xếp `timestamp` giảm dần; giới hạn kết quả theo limit | — |
 | `max_version(lineage_key) -> int` | Version lớn nhất trong lineage, 0 nếu chưa có | — |
 
 Khi `replace_knowledge_item` trả `False` (có cập nhật đồng thời), TV2 đọc lại C và áp dụng lại mục 6 một lần (optimistic concurrency); không retry vô hạn.
