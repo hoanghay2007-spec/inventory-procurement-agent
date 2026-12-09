@@ -169,7 +169,7 @@ async def test_response_message_calls_response_handler_then_acks(
 
 
 @pytest.mark.anyio
-async def test_response_without_handler_is_not_acked(broker, config):
+async def test_response_without_handler_is_terminally_acked(broker, config):
     worker = BrokerWorker(broker=broker, config=config)
 
     await worker._process(
@@ -181,7 +181,8 @@ async def test_response_without_handler_is_not_acked(broker, config):
     )
 
     broker.send.assert_not_awaited()
-    broker.ack.assert_not_awaited()
+    # No correlation consumer can recover this response on redelivery.
+    broker.ack.assert_awaited_once_with("response-001", "success")
 
 
 @pytest.mark.anyio
