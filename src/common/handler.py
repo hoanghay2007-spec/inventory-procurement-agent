@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import Any, Callable
 
 
@@ -15,7 +16,7 @@ SUPPORTED_CAPABILITIES = {
     "build_procurement_plan",
 }
 
-BusinessHandler = Callable[[dict[str, Any]], dict[str, Any]]
+BusinessHandler = Callable[..., dict[str, Any]]
 
 
 class RequestDispatcher:
@@ -34,14 +35,24 @@ class RequestDispatcher:
             raise ValueError(f"Unsupported capability: {capability}")
         self._handlers[capability] = handler
 
+    def unregister(self, capability: str) -> None:
+        self._handlers.pop(capability, None)
+
     def dispatch(
-        self, capability: str, data: dict[str, Any]
+        self,
+        capability: str,
+        data: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         if capability not in SUPPORTED_CAPABILITIES:
             raise ValueError(f"Unsupported capability: {capability}")
 
         handler = self._handlers.get(capability)
         if handler is not None:
+            params = inspect.signature(handler).parameters
+            if "idempotency_key" in params:
+                return handler(data, idempotency_key=idempotency_key)
             return handler(data)
 
         # Development-stage mock. No Inventory/Reservation state is changed.
@@ -56,10 +67,15 @@ dispatcher = RequestDispatcher()
 
 
 def dispatch_request(
-    capability: str, data: dict[str, Any]
+    capability: str,
+    data: dict[str, Any],
+    *,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Entry point shared by HTTP API and Broker Worker."""
-    return dispatcher.dispatch(capability, data)
+    return dispatcher.dispatch(
+        capability, data, idempotency_key=idempotency_key
+    )
 
 
 # Backward-compatible alias for existing local callers.

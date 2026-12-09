@@ -1,24 +1,32 @@
-
-import logging
 import asyncio
+import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from fastapi.encoders import jsonable_encoder
 
 from src.api.routes import router
+from src.common.handler import dispatcher
 from src.common.observability import configure_logging
 from src.common.trace_middleware import TraceIdMiddleware
+from src.distributed.broker import BrokerClient
+from src.distributed.broker_agent_client import BrokerAgentClient
 from src.distributed.config import settings
 from src.distributed.identity import IdentityTokenClient
-from src.distributed.broker import BrokerClient
-from src.distributed.worker import BrokerWorker
-from src.distributed.registry import RegistryClient
 from src.distributed.pending_requests import PendingRequestManager
-from src.distributed.broker_agent_client import BrokerAgentClient
+from src.distributed.registry import RegistryClient
+from src.distributed.worker import BrokerWorker
+from src.inventory.database import get_db_session
+from src.reservation.handlers import register_tv4_handlers, unregister_tv4_handlers
+from src.reservation.service import ReservationService
 
+
+def _run_startup_expiration_sweep() -> int:
+    with get_db_session() as db:
+        return ReservationService(db).expire_overdue_reservations()
 
 
 @asynccontextmanager
@@ -28,12 +36,25 @@ async def lifespan(app: FastAPI):
     broker_client = None
     registry_client = None
     pending_requests = None
+    tv4_registered = False
 
     app.state.broker_worker = None
     app.state.broker_agent_client = None
     app.state.pending_requests = None
 
     try:
+        if os.getenv("DATABASE_URL", "").strip():
+            register_tv4_handlers(dispatcher)
+            tv4_registered = True
+            expired_count = await asyncio.to_thread(_run_startup_expiration_sweep)
+            logger.info(
+                "TV4 handlers registered and startup expiration sweep completed",
+                extra={
+                    "event": "tv4_startup_completed",
+                    "expired_reservations": expired_count,
+                },
+            )
+
         if settings.broker_worker_enabled:
             settings.validate_broker_runtime()
 
@@ -57,7 +78,6 @@ async def lifespan(app: FastAPI):
 
             app.state.broker_agent_client = broker_agent_client
             app.state.pending_requests = pending_requests
-
             app.state.broker_worker = worker
 
             worker_task = asyncio.create_task(
@@ -115,6 +135,11 @@ async def lifespan(app: FastAPI):
                     extra={"event": "broker_worker_failed"},
                 )
 
+        # Stop accepting Broker work before removing TV4 handlers.
+        # Otherwise an in-flight poll during shutdown could fall back to the mock dispatcher.
+        if tv4_registered:
+            unregister_tv4_handlers(dispatcher)
+
         # 2. Close Broker HTTP client.
         if broker_client is not None:
             try:
@@ -140,10 +165,14 @@ async def lifespan(app: FastAPI):
         app.state.broker_agent_client = None
         app.state.pending_requests = None
 
+        if tv4_registered:
+            unregister_tv4_handlers(dispatcher)
+
         logger.info(
             "Inventory Agent shutdown completed",
             extra={"event": "agent_shutdown"},
         )
+
 
 logger = configure_logging(settings.log_level)
 

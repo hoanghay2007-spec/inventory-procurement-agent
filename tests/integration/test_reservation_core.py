@@ -73,20 +73,25 @@ def test_no_partial_reservation() -> None:
 
 
 def test_idempotency_replay_and_conflict() -> None:
-    """Cùng key + cùng payload -> replay không tạo side-effect; khác payload -> CONFLICT."""
+    """Cùng key + cùng payload/TTL -> replay; khác quantity hoặc khác ttl_minutes -> CONFLICT."""
     with isolated_test_sku(on_hand=40, reserved=0) as sku:
         key = f"idem-{uuid4().hex}"
 
         with get_db_session() as db:
             svc = ReservationService(db)
-            first = svc.reserve_stock(sku, 10, idempotency_key=key)
-            replay = svc.reserve_stock(sku, 10, idempotency_key=key)
+            first = svc.reserve_stock(sku, 10, idempotency_key=key, ttl_minutes=15)
+            replay = svc.reserve_stock(sku, 10, idempotency_key=key, ttl_minutes=15)
+            replay_default = svc.reserve_stock(sku, 10, idempotency_key=key)
 
             assert replay.reservation_id == first.reservation_id
+            assert replay_default.reservation_id == first.reservation_id
             assert replay.inventory_snapshot.reserved == 10  # Không bị cộng thành 20
 
             with pytest.raises(IdempotencyConflictError):
-                svc.reserve_stock(sku, 12, idempotency_key=key)
+                svc.reserve_stock(sku, 12, idempotency_key=key, ttl_minutes=15)
+
+            with pytest.raises(IdempotencyConflictError):
+                svc.reserve_stock(sku, 10, idempotency_key=key, ttl_minutes=30)
 
 
 def test_cannot_double_fulfill_with_different_key() -> None:
