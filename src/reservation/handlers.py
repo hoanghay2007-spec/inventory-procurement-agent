@@ -36,13 +36,10 @@ def _require_positive_int(data: dict[str, Any], *keys: str) -> int:
     raise ValueError(f"Thiếu trường bắt buộc: {' / '.join(keys)}")
 
 
-def _resolve_idempotency_key(
-    data: dict[str, Any], idempotency_key: str | None
-) -> str:
-    key = idempotency_key if idempotency_key is not None else data.get("idempotency_key")
-    if not isinstance(key, str) or not key.strip():
+def _resolve_idempotency_key(idempotency_key: str | None) -> str:
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise ValueError("Thiếu header Idempotency-Key cho thao tác có side-effect")
-    return key.strip()
+    return idempotency_key.strip()
 
 
 def handle_search_product(data: dict[str, Any]) -> dict[str, Any]:
@@ -69,7 +66,7 @@ def handle_reserve_stock(
     """Capability: reserve_stock (side-effect, bắt buộc Idempotency-Key)."""
     product_id = _require_non_empty_str(data, "product_id", "product")
     quantity = _require_positive_int(data, "quantity", "requested_quantity")
-    key = _resolve_idempotency_key(data, idempotency_key)
+    key = _resolve_idempotency_key(idempotency_key)
     ttl_minutes = data.get("ttl_minutes")
     with get_db_session() as db:
         result = ReservationService(db).reserve_stock(
@@ -86,7 +83,7 @@ def handle_fulfill_reservation(
 ) -> dict[str, Any]:
     """Capability: fulfill_reservation (side-effect, bắt buộc Idempotency-Key)."""
     reservation_id = _require_non_empty_str(data, "reservation_id")
-    key = _resolve_idempotency_key(data, idempotency_key)
+    key = _resolve_idempotency_key(idempotency_key)
     with get_db_session() as db:
         result = ReservationService(db).fulfill_reservation(
             reservation_id=reservation_id,
@@ -100,7 +97,7 @@ def handle_cancel_reservation(
 ) -> dict[str, Any]:
     """Capability: cancel_reservation (side-effect, bắt buộc Idempotency-Key)."""
     reservation_id = _require_non_empty_str(data, "reservation_id")
-    key = _resolve_idempotency_key(data, idempotency_key)
+    key = _resolve_idempotency_key(idempotency_key)
     with get_db_session() as db:
         result = ReservationService(db).cancel_reservation(
             reservation_id=reservation_id,

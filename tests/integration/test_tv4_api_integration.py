@@ -111,14 +111,17 @@ def test_tv4_reserve_replay_conflict_fulfill_and_cancel_via_agent_api() -> None:
                 == res1["reservation_id"]
             )
 
-            # 3. Cùng key nhưng khác payload -> 409 IDEMPOTENCY_CONFLICT
-            r1_conflict = client.post(
+            # 3b. Cùng key + cùng SKU/quantity nhưng khác ttl_minutes -> 409 IDEMPOTENCY_CONFLICT
+            r1_ttl_conflict = client.post(
                 "/agent",
                 headers={"Idempotency-Key": key_res},
-                json=_envelope("reserve_stock", {"product": sku, "quantity": 7}),
+                json=_envelope(
+                    "reserve_stock",
+                    {"product": sku, "quantity": 5, "ttl_minutes": 30},
+                ),
             )
-            assert r1_conflict.status_code == 409
-            assert r1_conflict.json()["payload"]["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+            assert r1_ttl_conflict.status_code == 409
+            assert r1_ttl_conflict.json()["payload"]["error"]["code"] == "IDEMPOTENCY_CONFLICT"
 
             # 4. Fulfill -> 200 FULFILLED (on_hand giảm từ 20 -> 15, reserved về 0)
             r_ful = client.post(

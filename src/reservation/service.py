@@ -414,13 +414,18 @@ class ReservationService:
         operation = "reserve_stock"
         idem_key = _normalize_idempotency_key(idempotency_key, operation)
         effective_ttl = (
-            self._ttl_minutes
+            get_default_reservation_ttl_minutes()
             if ttl_minutes is None
             else _validate_positive_int(ttl_minutes, "ttl_minutes")
         )
-
-        request_hash = _compute_request_hash(operation, {"product_id": pid, "quantity": qty})
-
+        request_hash = _compute_request_hash(
+            operation,
+            {
+                "product_id": pid,
+                "quantity": qty,
+                "ttl_minutes": effective_ttl,
+            },
+        )
         def _execute() -> ReservationResult:
             cached = self._check_idempotency(idem_key, operation, request_hash)
             if cached is not None:
