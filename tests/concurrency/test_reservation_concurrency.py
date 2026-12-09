@@ -368,3 +368,49 @@ def test_concurrent_sweep_batch_progress_no_infinite_loop() -> None:
 
         assert total_expired == 6
         _assert_inventory_invariants(sku)
+
+def test_expiration_sweep_snapshot_survives_concurrent_status_changes() -> None:
+    """A candidate that changes state after snapshot must not hide later expired rows."""
+    with isolated_test_sku(on_hand=40, reserved=0) as sku:
+        with get_db_session() as db:
+            svc = ReservationService(db)
+            reservations = [
+                svc.reserve_stock(
+                    sku, 2, idempotency_key=f"snap-{i}-{uuid4().hex}"
+                )
+                for i in range(4)
+            ]
+            for item in reservations:
+                db.execute(
+                    text(
+                        "UPDATE reservations SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE "
+                        "WHERE reservation_id = :rid"
+                    ),
+                    {"rid": item.reservation_id},
+                )
+            db.commit()
+
+        # Simulate another worker completing the first candidate after the
+        # sweep candidate snapshot would have been taken.
+        with get_db_session() as db:
+            first = reservations[0]
+            ReservationService(db).cancel_reservation(
+                first.reservation_id, idempotency_key=f"snap-cancel-{uuid4().hex}"
+            )
+
+        with get_db_session() as db:
+            expired = ReservationService(db).expire_overdue_reservations(
+                batch_size=1, max_batches=10
+            )
+            assert expired == 3
+
+        with get_db_session() as db:
+            statuses = db.execute(
+                text(
+                    "SELECT status FROM reservations WHERE product_id = :pid"
+                ),
+                {"pid": sku},
+            ).scalars().all()
+        assert statuses.count("CANCELLED") == 1
+        assert statuses.count("EXPIRED") == 3
+        _assert_inventory_invariants(sku)
