@@ -269,3 +269,12 @@ def test_llm_budget_text_used_only_when_rules_find_none():
 def test_no_deadline_and_no_budget_stay_null():
     req = nlu("Tôi cần 30 cuốn PHY-LAB-01").request
     assert req.deadline is None and req.budget is None
+
+
+
+def test_multiple_quantities_always_ask_clarification_even_if_llm_selects_one():
+    llm = FakeLLM({"product_sku": "PHY-LAB-01", "quantity": 30})
+    r = nlu("Tôi cần 30 cuốn PHY-LAB-01 và 40 cuốn PHY-LAB-01", llm=llm)
+    assert r.request is None
+    assert r.clarification.reason == "MISSING_QUANTITY"
+    assert r.clarification.missing_fields == ["quantity"]
