@@ -114,11 +114,16 @@ class PendingRequestManager:
     async def handle_response(self, raw: dict[str, Any]) -> None:
         """Validate and correlate a Broker response before Worker ACKs it.
 
-        Raise on malformed or unmatched messages so BrokerWorker does not ACK them
-        as successfully processed. The Broker owns redelivery.
+        Unmatched or invalid responses are logged and discarded. Returning
+        normally allows BrokerWorker to ACK them, avoiding infinite redelivery
+        of messages that cannot be correlated or repaired by retrying.
         """
         if not isinstance(raw, dict):
-            raise ResponseProtocolError("response envelope must be an object")
+            logger.warning(
+                "Ignoring non-object Broker response",
+                extra={"event": "broker_response_invalid"},
+            )
+            return
 
         reply_to = raw.get("reply_to")
         message_id = raw.get("message_id")
@@ -132,7 +137,7 @@ class PendingRequestManager:
                     "trace_id": raw.get("trace_id"),
                 },
             )
-            raise ResponseProtocolError("response is missing reply_to")
+            return
 
         pending = self._pending.get(reply_to)
 
@@ -146,7 +151,7 @@ class PendingRequestManager:
                     "trace_id": raw.get("trace_id"),
                 },
             )
-            raise ResponseProtocolError("response has no pending request")
+            return
 
         try:
             # Validate the Broker envelope.
@@ -229,7 +234,7 @@ class PendingRequestManager:
                     "error": type(exc).__name__,
                 },
             )
-            raise error from exc
+            return
 
         except ResponseProtocolError as exc:
             if not pending.future.done():
@@ -244,13 +249,6 @@ class PendingRequestManager:
                     "trace_id": raw.get("trace_id"),
                     "error": type(exc).__name__,
                 },
-            )
-            raise
-
-        if pending.future.done():
-            logger.info(
-                "Duplicate Broker response ignored",
-                extra={"event": "broker_response_duplicate", "message_id": message_id, "reply_to": reply_to, "trace_id": pending.trace_id},
             )
             return
 
