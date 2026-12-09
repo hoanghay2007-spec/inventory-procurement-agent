@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from src.distributed.config import Settings
+from src.distributed.pending_requests import PendingRequestManager, ResponseProtocolError
+
+
+@pytest.fixture
+def config():
+    return Settings(agent_id="inventory-agent", broker_url="https://broker.example")
+
+
+def response(**overrides):
+    message = {
+        "message_id": "response-1",
+        "conversation_id": "conv-1",
+        "trace_id": "trace-1",
+        "reply_to": "request-1",
+        "from": "supplier-agent",
+        "to": "inventory-agent",
+        "type": "response",
+        "payload": {"offer": "MOCK"},
+    }
+    message.update(overrides)
+    return message
+
+
+@pytest.mark.anyio
+async def test_correlates_response_and_resolves_future(config):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-1",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    await manager.handle_response(response())
+    result = await manager.wait("request-1", future, timeout=0.1)
+
+    assert result.status == "SUCCESS"
+    assert result.reply_to == "request-1"
+    assert result.from_ == "supplier-agent"
+    assert result.payload == {"offer": "MOCK"}
+    assert manager._pending == {}
+
+
+@pytest.mark.anyio
+async def test_late_or_unmatched_response_is_ignored(config):
+    manager = PendingRequestManager(config)
+    await manager.handle_response(response(reply_to="unknown-request"))
+    assert manager._pending == {}
+
+
+@pytest.mark.anyio
+async def test_sender_mismatch_fails_correlated_future(config):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-1",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    await manager.handle_response(response(**{"from": "other-agent"}))
+    with pytest.raises(ResponseProtocolError, match="sender mismatch"):
+        await manager.wait("request-1", future, timeout=0.1)
+
+
+@pytest.mark.anyio
+async def test_timeout_cleans_pending_request(config):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-1",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    with pytest.raises(asyncio.TimeoutError):
+        await manager.wait("request-1", future, timeout=0.001)
+    assert manager._pending == {}
