@@ -119,3 +119,24 @@ def test_result_always_requires_confirmation_and_explains():
 def test_seed_availability_is_on_hand_minus_reserved():
     assert SEED.available_quantity("PHY-LAB-01") == 18
     assert SEED.available_quantity("NOT-EXIST") == 0
+
+
+@pytest.mark.parametrize("quantity", [0, -1, 1.5, "2", True, False])
+def test_quantity_must_be_positive_strict_integer(quantity):
+    with pytest.raises(ValueError, match="quantity"):
+        ENGINE.suggest_substitute("CALC-570VN", quantity, SEED)
+
+
+@pytest.mark.parametrize("limit", [0, -1, 4, 100, 1.5, "2", True, False])
+def test_limit_must_be_between_one_and_three(limit):
+    with pytest.raises(ValueError, match="limit"):
+        ENGINE.suggest_substitute("CALC-570VN", 1, SEED, limit=limit)
+
+
+def test_availability_provider_errors_propagate():
+    class BrokenAvailability:
+        def available_quantity(self, product_id: str) -> int:
+            raise RuntimeError("database unavailable")
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        ENGINE.suggest_substitute("CALC-570VN", 1, BrokenAvailability())
