@@ -175,14 +175,18 @@ class BrokerWorker:
             # Handle response messages only when a response handler exists.
             if message_type == "response":
                 if self.response_handler is None:
-                    logger.error(
-                        "Received response without a response handler",
+                    # A response without a correlation consumer cannot become
+                    # processable through redelivery. Discard it terminally to
+                    # avoid a poison-message loop (Broker retries failed work).
+                    logger.warning(
+                        "Discarding Broker response without a response handler",
                         extra={
                             "event": "broker_response_unhandled",
                             "trace_id": trace_id,
                             "message_id": message_id,
                         },
                     )
+                    await self.broker.ack(message_id, "success")
                     return
 
                 callback_result = self.response_handler(raw)
