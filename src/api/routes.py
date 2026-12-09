@@ -99,7 +99,10 @@ async def process_agent_message(
             InventoryProductNotFoundError,
             ReservationProductNotFoundError,
         ) as exc:
-            details = getattr(exc, "details", {"product_id": exc.product_id})
+            details = getattr(exc, "details", None)
+            if not details:
+                product_id = getattr(exc, "product_id", None)
+                details = {"product_id": product_id} if product_id is not None else {}
             response = build_error_response(
                 request,
                 "PRODUCT_NOT_FOUND",
