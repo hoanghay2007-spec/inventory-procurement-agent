@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [docs/shared-contracts-final]
+    branches: [main]
 
 permissions:
   contents: read
