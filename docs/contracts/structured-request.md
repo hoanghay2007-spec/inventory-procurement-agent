@@ -58,9 +58,11 @@ Không thêm field `intent` vào Structured Request ở contract này. Loại ca
 
 - Optional đối với Product Search và Check Availability.
 - Cần khi Procurement phải đáp ứng deadline.
-- Phải là datetime có timezone rõ ràng, ví dụ `2026-12-05T17:00:00+07:00`.
-- Không tự đặt deadline khi người dùng không cung cấp.
-- Không tự suy đoán timezone khi input chưa đủ rõ.
+- Phải là datetime có timezone, ví dụ `2026-12-05T17:00:00+07:00`.
+- Nếu người dùng chỉ nêu ngày mà không nêu giờ, TV2 phải yêu cầu clarification (`AMBIGUOUS_DEADLINE`); không tự đặt giờ mặc định.
+- Nếu câu tiếng Việt có nêu giờ cụ thể nhưng không nêu timezone, TV2 diễn giải theo timezone Việt Nam `+07:00`.
+- Nếu input không đủ để xác định ngày/giờ hợp lệ, hoặc deadline đã qua, TV2 yêu cầu clarification thay vì tạo deadline suy đoán.
+- Cụm `trong N ngày` được hiểu là thời điểm hiện tại cộng `N × 24 giờ` (elapsed duration), không phải ngày lịch với giờ mặc định.
 
 ### 4.4. Budget và Currency
 
