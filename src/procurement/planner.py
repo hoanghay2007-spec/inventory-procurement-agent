@@ -161,21 +161,26 @@ def ranking_key(offer: SupplierOffer, shortage: int) -> tuple[int, int, str]:
 
 
 def infeasible_reason(raw_count: int, rejected: list[RejectedOffer]) -> InfeasibleReason:
-    """Suy ra reason của Plan không khả thi (procurement-plan.md mục 5.3)."""
+    """Suy ra reason theo nhóm Offer còn lại như procurement-plan.md mục 5.3."""
     if raw_count == 0:
         return "NO_OFFERS"
-    remaining = [r for r in rejected if not set(r.reasons) & INVALID_REASONS]
+
+    # Invalid / superseded / conflicted offers do not represent failed
+    # feasibility constraints. Only constraint-rejected offers are considered.
+    remaining = [
+        item for item in rejected
+        if not any(reason in INVALID_REASONS for reason in item.reasons)
+    ]
     if not remaining:
         return "NO_VALID_OFFERS"
-    reason_sets = {frozenset(r.reasons) for r in remaining}
+
+    reason_sets = {frozenset(item.reasons) for item in remaining}
     if len(reason_sets) == 1:
-        (only,) = reason_sets
+        only = next(iter(reason_sets))
         if len(only) == 1:
-            (single,) = only
+            single = next(iter(only))
             return SINGLE_REASON_TO_PLAN_REASON[single]
     return "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"
-
-
 def build_procurement_plan(
     product_id: str,
     requested_quantity: int,
@@ -190,8 +195,22 @@ def build_procurement_plan(
     `offers` là danh sách Offer thô (dict) như nhận từ payload {"offers": [...]}.
     `now` và `deadline` phải có timezone.
     """
-    if now.tzinfo is None or (deadline is not None and deadline.tzinfo is None):
-        raise ValueError("now và deadline phải là datetime có timezone")
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise ValueError("now phải là datetime có timezone")
+    if deadline is not None and (
+        not isinstance(deadline, datetime) or deadline.utcoffset() is None
+    ):
+        raise ValueError("deadline phải là datetime có timezone")
+    if not isinstance(product_id, str) or not product_id.strip():
+        raise ValueError("product_id phải là chuỗi không rỗng")
+    if isinstance(requested_quantity, bool) or not isinstance(requested_quantity, int) or requested_quantity <= 0:
+        raise ValueError("requested_quantity phải là số nguyên dương")
+    if isinstance(available_quantity, bool) or not isinstance(available_quantity, int) or available_quantity < 0:
+        raise ValueError("available_quantity phải là số nguyên không âm")
+    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or budget < 0):
+        raise ValueError("budget phải là số nguyên không âm hoặc None")
+    if not isinstance(offers, list):
+        raise ValueError("offers phải là list")
 
     shortage = requested_quantity - available_quantity
     if shortage <= 0:
