@@ -220,11 +220,14 @@ class BrokerWorker:
                     "Message addressed to another Agent"
                 )
 
-            # Reuse the same business dispatcher as Direct HTTP.
+            # Broker guide defines the envelope but leaves payload fields to
+            # Agent teams. Carry the business operation key in payload, without
+            # changing the shared Broker transport envelope.
             result = await asyncio.to_thread(
                 handle_request,
                 request.payload.capability,
                 request.payload.input,
+                idempotency_key=request.payload.idempotency_key,
             )
 
             response = AgentResponse(
