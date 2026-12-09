@@ -89,13 +89,13 @@ ollama list
 Nếu model chưa có, tải model đã được TV2 thống nhất:
 
 ```bash
-ollama pull <MODEL_NAME>
+ollama pull qwen2.5:3b
 ```
 
 Chạy model:
 
 ```bash
-ollama run <MODEL_NAME>
+ollama run qwen2.5:3b
 ```
 
 Model name phải trùng với `OLLAMA_MODEL` trong `.env`.

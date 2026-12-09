@@ -64,11 +64,11 @@ Quy định:
 
 Thông tin cấu hình được đặt trong `.env`, không hard-code:
 
-```env
-OLLAMA_BASE_URL=
-OLLAMA_MODEL=
-OLLAMA_TIMEOUT=
-```
+'''env
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen2.5:3b
+OLLAMA_TIMEOUT=20
+'''
 
 Không commit API key, credential hoặc secret vào Git.
 
@@ -110,9 +110,10 @@ Không tự coi SQLite WAL là giải pháp thay thế mọi đặc tính concur
 ## 8. Pending Confirmation
 
 - TV4 xác nhận SQLite WAL hay PostgreSQL.
-- TV2 xác nhận Ollama model cụ thể.
-- Kiểm tra inference latency trên phần cứng thực tế.
-- Thống nhất timeout và output schema cho Ollama.
+- Đã chốt: `qwen2.5:3b` (TV2, 09/12/2026).
+- Đã đo (TV2): laptop CPU, RAM 16 GB, GPU tích hợp Intel Iris Xe, Ollama 0.40.19; eval rate ≈ 11,5 tokens/s; một lần trích xuất structured output ≈ 8,5 s (lần đầu ≈ 12 s do nạp model).
+- Timeout: `OLLAMA_TIMEOUT=20` giây; quá thời gian thì dùng Rule-based Fallback. Client gọi `POST /agent` với input dạng text cần timeout lớn hơn mức này.
+- Output schema cho Ollama: JSON Schema sinh từ Pydantic model của Structured Request (truyền qua tham số `format` của Ollama); chi tiết trong PR NLU của TV2.
 
 ## 9. References
 
