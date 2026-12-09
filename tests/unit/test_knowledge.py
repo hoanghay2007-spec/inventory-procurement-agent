@@ -301,3 +301,40 @@ def test_failed_replace_keeps_current_valid():
     repo.insert_knowledge_item(current)
     assert repo.replace_knowledge_item(current.knowledge_id, current) is False   # new id đã tồn tại
     assert repo.get_knowledge_item(current.knowledge_id).status == "VALID"
+
+
+def test_knowledge_item_rejects_content_metadata_mismatch():
+    data = build_knowledge_item(SupplierOffer(**offer()), NOW).model_dump()
+    data["content"]["product_id"] = "OTHER-SKU"
+    from src.knowledge.schemas import make_content_hash
+    data["content_hash"] = make_content_hash(data["content"])
+    with pytest.raises(ValidationError, match="content không nhất quán"):
+        KnowledgeItem(**data)
+
+
+def test_knowledge_item_rejects_extra_or_missing_offer_content_fields():
+    data = build_knowledge_item(SupplierOffer(**offer()), NOW).model_dump()
+    data["content"]["unexpected"] = "not-canonical"
+    from src.knowledge.schemas import make_content_hash
+    data["content_hash"] = make_content_hash(data["content"])
+    with pytest.raises(ValidationError, match="đúng 8 field"):
+        KnowledgeItem(**data)
+
+
+def test_utc_iso_rejects_naive_datetime():
+    with pytest.raises(ValueError, match="phải có timezone"):
+        utc_iso(datetime(2026, 12, 9, 9, 0))
+
+
+def test_inmemory_insert_enforces_lineage_and_version_uniqueness():
+    repo = InMemoryKnowledgeRepository()
+    first = build_knowledge_item(SupplierOffer(**offer()), NOW, version=1)
+    same_version_other_id = build_knowledge_item(
+        SupplierOffer(**offer(timestamp=(NOW - timedelta(minutes=30)).isoformat())), NOW, version=1
+    )
+    assert repo.insert_knowledge_item(first)
+    assert not repo.insert_knowledge_item(same_version_other_id)
+    second_valid = build_knowledge_item(
+        SupplierOffer(**offer(timestamp=(NOW - timedelta(minutes=20)).isoformat())), NOW, version=2
+    )
+    assert not repo.insert_knowledge_item(second_valid)
