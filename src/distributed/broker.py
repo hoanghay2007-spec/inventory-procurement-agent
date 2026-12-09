@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -23,15 +24,20 @@ class BrokerClient:
     ):
         self.token_client = token_client
         self.config = config
+
         self.client = (
             client
             if client is not None
-            else httpx.AsyncClient(timeout=config.request_timeout)
+            else httpx.AsyncClient(
+                timeout=config.request_timeout
+            )
         )
+
         self._owned_client = client is None
 
     async def close(self) -> None:
         """Close only the HTTP client owned by this BrokerClient."""
+
         if self._owned_client:
             await self.client.aclose()
 
@@ -45,20 +51,35 @@ class BrokerClient:
         **kwargs: Any,
     ) -> httpx.Response:
         if not self.config.broker_url:
-            raise BrokerError("BROKER_URL is not configured")
+            raise BrokerError(
+                "BROKER_URL is not configured"
+            )
+
         if scope not in self.config.scopes:
-            raise BrokerError(f"Required scope is not configured: {scope}")
+            raise BrokerError(
+                f"Required scope is not configured: {scope}"
+            )
 
-        url = f"{self.config.broker_url.rstrip('/')}{path}"
-        base_headers = dict(kwargs.pop("headers", {}))
+        url = (
+            f"{self.config.broker_url.rstrip('/')}{path}"
+        )
 
-        # Retry exactly once after 401. Do not blindly retry network failures:
-        # for POST /send, a timeout may occur after Broker accepted the message.
+        base_headers = dict(
+            kwargs.pop("headers", {})
+        )
+
+        # Retry exactly once after HTTP 401.
+        # Do not blindly retry network failures because POST /send
+        # may have been accepted by Broker before a timeout occurred.
         for attempt in range(2):
             try:
                 token = await self.token_client.get_token()
+
                 headers = dict(base_headers)
-                headers["Authorization"] = f"Bearer {token}"
+                headers["Authorization"] = (
+                    f"Bearer {token}"
+                )
+
                 if trace_id:
                     headers["X-Trace-Id"] = trace_id
 
@@ -73,19 +94,22 @@ class BrokerClient:
                 raise BrokerError(
                     "Broker authentication setup failed"
                 ) from exc
+
             except httpx.HTTPError as exc:
                 raise BrokerError(
                     f"Broker {method} {path} network request failed"
                 ) from exc
 
+            # asyncio.CancelledError is intentionally not caught.
+            # Cancellation must propagate to the Worker during shutdown.
+
             if response.status_code == 401 and attempt == 0:
-                # Conditional invalidation avoids deleting a newer token if
-                # another coroutine refreshed the cache after this request.
+                # Invalidate the token used by this request.
                 await self.token_client.invalidate(token)
                 continue
 
             if response.status_code >= 400:
-                # Never include response body or Authorization in exceptions.
+                # Never expose response body or Authorization in errors.
                 raise BrokerError(
                     f"Broker {method} {path} failed with HTTP "
                     f"{response.status_code}"
@@ -93,7 +117,9 @@ class BrokerClient:
 
             return response
 
-        raise BrokerError("Broker authentication failed after one refresh")
+        raise BrokerError(
+            "Broker authentication failed after one refresh"
+        )
 
     async def send(
         self,
@@ -103,16 +129,29 @@ class BrokerClient:
         message_type: str,
         payload: dict[str, Any],
         trace_id: str | None = None,
+        conversation_id: str | None = None,
+        reply_to: str | None = None,
     ) -> None:
         """Publish one message using the documented Broker envelope."""
-        body = {
+
+        body: dict[str, Any] = {
             "message_id": message_id,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(
+                timezone.utc
+            ).isoformat(),
             "from": self.config.agent_id,
             "to": to,
             "type": message_type,
             "payload": payload,
         }
+
+        # Optional correlation metadata belongs at envelope level.
+        if conversation_id is not None:
+            body["conversation_id"] = conversation_id
+
+        if reply_to is not None:
+            body["reply_to"] = reply_to
+
         await self._request(
             "POST",
             "/send",
@@ -122,21 +161,30 @@ class BrokerClient:
         )
 
     async def receive(
-        self, wait: int | None = None
+        self,
+        wait: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Pull messages; HTTP timeout is longer than Broker long-poll wait."""
-        poll_wait = (
+        """Pull messages using Broker long polling."""
+
+        configured_wait = (
             self.config.broker_poll_wait
             if wait is None
-            else min(max(int(wait), 1), 20)
+            else wait
         )
+
+        # Broker long-poll wait is limited to 1..20 seconds.
+        poll_wait = min(
+            max(int(configured_wait), 1),
+            20,
+        )
+
         query = (
-            f"/receive?agent_id={quote(self.config.agent_id, safe='')}"
+            f"/receive?agent_id="
+            f"{quote(self.config.agent_id, safe='')}"
             f"&wait={poll_wait}"
         )
 
-        # Avoid client-level timeout firing before Broker's long poll ends.
-        # This per-request timeout overrides the AsyncClient default.
+        # HTTP timeout must exceed Broker long-poll wait.
         response = await self._request(
             "GET",
             query,
@@ -156,21 +204,29 @@ class BrokerClient:
 
         if isinstance(body, dict):
             messages = body.get("messages")
+
             if isinstance(messages, list):
                 return messages
+
             if not body:
                 return []
 
         raise BrokerError(
-            "Broker receive response must be a list or contain a messages list"
+            "Broker receive response must be a list "
+            "or contain a messages list"
         )
 
     async def ack(
-        self, message_id: str, status: str = "success"
+        self,
+        message_id: str,
+        status: str = "success",
     ) -> None:
         """Acknowledge one delivered message."""
+
         if status not in {"success", "failed"}:
-            raise ValueError("ACK status must be 'success' or 'failed'")
+            raise ValueError(
+                "ACK status must be 'success' or 'failed'"
+            )
 
         await self._request(
             "POST",

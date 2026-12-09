@@ -186,6 +186,54 @@ async def test_broker_send_uses_documented_transport_envelope(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_broker_send_includes_optional_correlation_metadata(tmp_path):
+    captured = {}
+
+    def handler(request):
+        captured["request"] = request
+        captured["json"] = json.loads(request.content)
+        return httpx.Response(202, json={"accepted": True})
+
+    config = make_settings(tmp_path)
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    )
+    tokens = StubTokenClient(["jwt-1"])
+    broker = BrokerClient(tokens, config, http)
+
+    try:
+        await broker.send(
+            to="procurement-agent",
+            message_id="response-001",
+            message_type="response",
+            payload={"status": "SUCCESS"},
+            trace_id="trace-001",
+            conversation_id="conv-001",
+            reply_to="request-001",
+        )
+
+        body = captured["json"]
+
+        assert captured["request"].method == "POST"
+        assert captured["request"].url.path == "/send"
+
+        assert body["message_id"] == "response-001"
+        assert body["conversation_id"] == "conv-001"
+        assert body["reply_to"] == "request-001"
+        assert body["from"] == "inventory-agent"
+        assert body["to"] == "procurement-agent"
+        assert body["type"] == "response"
+        assert body["payload"] == {"status": "SUCCESS"}
+
+        assert "trace_id" not in body
+        assert captured["request"].headers["x-trace-id"] == "trace-001"
+
+    finally:
+        await broker.close()
+        await http.aclose()
+
+
+@pytest.mark.anyio
 async def test_broker_receive_and_ack_contract(tmp_path):
     requests = []
 
