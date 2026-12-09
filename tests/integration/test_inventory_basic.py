@@ -4,10 +4,10 @@ import os
 
 import pytest
 from dotenv import load_dotenv
-from sqlalchemy import text
 
 from src.inventory.database import get_db_session
 from src.inventory.service import InventoryService, ProductNotFoundError
+from tests.integration._tv4_test_utils import isolated_test_sku
 
 load_dotenv()
 pytestmark = pytest.mark.skipif(
@@ -16,29 +16,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _reset_sku(product_id: str, on_hand: int, reserved: int = 0) -> None:
-    """Đưa tồn kho của 1 SKU về trạng thái chuẩn để test không phụ thuộc lần chạy trước."""
-    with get_db_session() as db:
-        db.execute(
-            text("DELETE FROM reservations WHERE product_id = :pid"),
-            {"pid": product_id},
-        )
-        db.execute(
-            text("UPDATE inventory SET on_hand = :oh, reserved = :res WHERE product_id = :pid"),
-            {"oh": on_hand, "res": reserved, "pid": product_id},
-        )
-        db.commit()
-
-
 def test_check_availability_shortage_case() -> None:
-    """Kiểm tra thiếu hàng theo seed 31 SKU mới: PHY-LAB-01 (on_hand=18, reserved=0, req=30)."""
-    _reset_sku("PHY-LAB-01", on_hand=18, reserved=0)
+    """Khi thiếu hàng: shortage > 0 và procurement_required = True."""
+    with isolated_test_sku(on_hand=18, reserved=0) as sku:
+        with get_db_session() as db:
+            service = InventoryService(db)
+            result = service.check_availability(sku, requested_quantity=30)
 
-    with get_db_session() as db:
-        service = InventoryService(db)
-        result = service.check_availability("PHY-LAB-01", requested_quantity=30)
-
-    assert result.product_id == "PHY-LAB-01"
+    assert result.product_id == sku
     assert result.requested_quantity == 30
     assert result.on_hand == 18
     assert result.reserved == 0
@@ -49,13 +34,12 @@ def test_check_availability_shortage_case() -> None:
 
 def test_check_availability_enough_stock() -> None:
     """Khi đủ hàng: shortage = 0 và procurement_required = False."""
-    _reset_sku("PHY-LAB-02", on_hand=40, reserved=0)
+    with isolated_test_sku(on_hand=40, reserved=0) as sku:
+        with get_db_session() as db:
+            service = InventoryService(db)
+            result = service.check_availability(sku, requested_quantity=10)
 
-    with get_db_session() as db:
-        service = InventoryService(db)
-        result = service.check_availability("PHY-LAB-02", requested_quantity=10)
-
-    assert result.product_id == "PHY-LAB-02"
+    assert result.product_id == sku
     assert result.on_hand == 40
     assert result.reserved == 0
     assert result.available == 40

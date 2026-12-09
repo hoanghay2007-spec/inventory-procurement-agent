@@ -18,12 +18,14 @@ class ProductNotFoundError(Exception):
 
 
 class InventoryDataIntegrityError(RuntimeError):
-    """Sản phẩm tồn tại nhưng thiếu bản ghi tương ứng trong bảng inventory."""
+    """Lỗi toàn vẹn dữ liệu giữa products / inventory / reservations."""
 
-    def __init__(self, product_id: str) -> None:
+    def __init__(self, product_id: str, message: str | None = None) -> None:
         self.error_code = "INTERNAL_ERROR"
         self.product_id = product_id
-        super().__init__(f"Thiếu bản ghi inventory cho sản phẩm đang hoạt động: {product_id}")
+        super().__init__(
+            message or f"Thiếu bản ghi inventory cho sản phẩm đang hoạt động: {product_id}"
+        )
 
 
 def _validate_non_empty_id(value: str, field_name: str) -> str:

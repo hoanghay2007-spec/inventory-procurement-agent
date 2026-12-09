@@ -31,7 +31,7 @@ from src.reservation.schemas import (
     ReservationTimestamps,
 )
 
-DEFAULT_RESERVATION_TTL_MINUTES = int(os.getenv("RESERVATION_TTL_MINUTES", "15"))
+DEFAULT_RESERVATION_TTL_MINUTES = 15
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
 MAX_DEADLOCK_RETRIES = 5
 MYSQL_RETRYABLE_ERRNOS = {1205, 1213}  # Lock wait timeout & Deadlock
@@ -68,13 +68,21 @@ def _is_mysql_deadlock(exc: OperationalError) -> bool:
 
 
 def _is_idempotency_duplicate_error(exc: IntegrityError) -> bool:
-    """Chỉ xác nhận IntegrityError xuất phát từ unique/PRIMARY của processed_requests.idempotency_key."""
+    """
+    Chỉ xác nhận IntegrityError xuất phát từ UNIQUE/PRIMARY của processed_requests.idempotency_key.
+    Không dùng điều kiện rộng 'for key primary' thiếu tên bảng.
+    """
     orig = getattr(exc, "orig", None)
     args = getattr(orig, "args", ())
     if not args or args[0] != MYSQL_DUPLICATE_ENTRY_ERRNO:
         return False
     msg = str(orig).lower()
-    return "processed_requests.primary" in msg or "for key 'primary'" in msg or "idempotency_key" in msg
+    return (
+        "for key 'processed_requests.primary'" in msg
+        or "for key 'processed_requests.idempotency_key'" in msg
+        or "processed_requests.primary" in msg
+        or "processed_requests.idempotency_key" in msg
+    )
 
 
 def _normalize_id(value: str, field_name: str) -> str:
@@ -100,6 +108,25 @@ def _validate_positive_int(value: int, field_name: str) -> int:
     return value
 
 
+def get_default_reservation_ttl_minutes() -> int:
+    """Đọc và validate RESERVATION_TTL_MINUTES khi khởi tạo service (fail-fast nếu sai cấu hình)."""
+    raw = os.getenv("RESERVATION_TTL_MINUTES")
+    if raw is None:
+        return DEFAULT_RESERVATION_TTL_MINUTES
+    stripped = raw.strip()
+    if not stripped:
+        raise ValueError("RESERVATION_TTL_MINUTES không được để trống; phải là số nguyên dương")
+    try:
+        value = int(stripped)
+    except ValueError as exc:
+        raise ValueError(
+            f"RESERVATION_TTL_MINUTES không hợp lệ ('{raw}'): phải là số nguyên dương"
+        ) from exc
+    if value <= 0:
+        raise ValueError(f"RESERVATION_TTL_MINUTES phải lớn hơn 0 (nhận được: {value})")
+    return value
+
+
 class ReservationService:
     """
     Quản lý vòng đời Reservation, bảo vệ bất biến tồn kho và Durable Idempotency.
@@ -113,10 +140,14 @@ class ReservationService:
     def __init__(
         self,
         db: Session,
-        ttl_minutes: int = DEFAULT_RESERVATION_TTL_MINUTES,
+        ttl_minutes: int | None = None,
     ) -> None:
         self._db = db
-        self._ttl_minutes = _validate_positive_int(ttl_minutes, "ttl_minutes")
+        self._ttl_minutes = (
+            get_default_reservation_ttl_minutes()
+            if ttl_minutes is None
+            else _validate_positive_int(ttl_minutes, "ttl_minutes")
+        )
 
     # ------------------------------------------------------------------
     # Helper nội bộ
@@ -220,7 +251,10 @@ class ReservationService:
             raise
 
     def _build_reservation_result(self, reservation_id: str) -> ReservationResult:
-        """Đọc lại bản ghi Reservation + Inventory Snapshot hiện tại."""
+        """
+        Đọc lại bản ghi Reservation + Inventory Snapshot hiện tại.
+        Dùng LEFT JOIN để phân biệt ReservationNotFoundError với dữ liệu liên kết bị thiếu (P1.3).
+        """
         row = (
             self._db.execute(
                 text(
@@ -231,8 +265,8 @@ class ReservationService:
                         r.created_at, r.expires_at, r.updated_at, r.status_changed_at,
                         i.on_hand, i.reserved
                     FROM reservations r
-                    INNER JOIN products p ON r.product_id = p.product_id
-                    INNER JOIN inventory i ON r.product_id = i.product_id
+                    LEFT JOIN products p ON r.product_id = p.product_id
+                    LEFT JOIN inventory i ON r.product_id = i.product_id
                     WHERE r.reservation_id = :res_id
                     """
                 ),
@@ -244,12 +278,24 @@ class ReservationService:
         if row is None:
             raise ReservationNotFoundError(reservation_id)
 
+        product_id = str(row["product_id"])
+        if row["product_name"] is None:
+            raise InventoryDataIntegrityError(
+                product_id,
+                f"Reservation {reservation_id} tham chiếu tới product bị thiếu: {product_id}",
+            )
+        if row["on_hand"] is None or row["reserved"] is None:
+            raise InventoryDataIntegrityError(
+                product_id,
+                f"Reservation {reservation_id} thiếu bản ghi inventory cho product: {product_id}",
+            )
+
         on_hand = int(row["on_hand"])
         reserved = int(row["reserved"])
         return ReservationResult(
             reservation_id=str(row["reservation_id"]),
             product=ReservationProduct(
-                product_id=str(row["product_id"]),
+                product_id=product_id,
                 product_name=str(row["product_name"]),
             ),
             quantity=int(row["quantity"]),
@@ -269,7 +315,7 @@ class ReservationService:
 
     def _lock_inventory_then_reservation(self, reservation_id: str) -> dict:
         """
-        Thống nhất thứ tự lock `inventory` -> `reservations` (P1.2):
+        Thống nhất thứ tự lock `inventory` -> `reservations`:
         1. Đọc product_id (bất biến) không lock để xác định dòng inventory.
         2. Lock dòng `inventory` trước (`FOR UPDATE`).
         3. Lock dòng `reservations` sau (`FOR UPDATE`).
@@ -362,7 +408,7 @@ class ReservationService:
         idempotency_key: str,
         ttl_minutes: int | None = None,
     ) -> ReservationResult:
-        """Tạo Reservation HELD với Conditional Atomic Update và Durable Idempotency."""
+        """Tạo Reservation HELD với Conditional Atomic Update (rowcount == 1) và Durable Idempotency."""
         pid = _normalize_id(product_id, "product_id")
         qty = _validate_positive_int(quantity, "quantity")
         operation = "reserve_stock"
@@ -431,6 +477,12 @@ class ReservationService:
 
                 available = int(inv_row["on_hand"]) - int(inv_row["reserved"])
                 raise InsufficientStockError(pid, qty, available)
+
+            if update_res.rowcount != 1:
+                raise InventoryDataIntegrityError(
+                    pid,
+                    f"UPDATE inventory tác động số dòng bất thường ({update_res.rowcount}) cho SKU {pid}",
+                )
 
             reservation_id = f"res-{uuid4().hex[:12]}"
             self._db.execute(
@@ -597,7 +649,13 @@ class ReservationService:
         return self._run_with_deadlock_retry(_execute)
 
     def get_reservation(self, reservation_id: str) -> ReservationResult:
-        """Đọc trạng thái Reservation, tự động áp dụng lazy expiration nếu đã quá hạn."""
+        """
+        Read-with-lazy-expiration (P1.5):
+        - Đọc trạng thái Reservation, không yêu cầu Idempotency-Key.
+        - Nếu Reservation còn HELD và đã quá hạn (expires_at <= now), tự động chuyển
+          sang EXPIRED và giải phóng reserved trong cùng một local transaction.
+        - Nếu giải phóng tồn kho thất bại, toàn bộ transaction được rollback.
+        """
         res_id = _normalize_id(reservation_id, "reservation_id")
 
         def _execute() -> ReservationResult:
@@ -610,40 +668,48 @@ class ReservationService:
 
         return self._run_with_deadlock_retry(_execute)
 
-    def expire_overdue_reservations(self, batch_size: int = 50) -> int:
+    def expire_overdue_reservations(
+        self, batch_size: int = 50, max_batches: int = 100
+    ) -> int:
         """
-        Startup sweep theo batch ngắn: quét Reservation HELD quá hạn và giải phóng tồn kho.
-        Dùng thứ tự khóa `inventory` -> `reservations` cho từng bản ghi để tránh giữ lock dài
-        và chống double-release khi nhiều sweep chạy đồng thời.
+        Startup sweep theo batch hữu hạn:
+        - Chụp snapshot các reservation HELD đã quá hạn tại một cutoff cố định.
+        - Candidate ID được giữ ổn định trong suốt sweep, tránh keyset cursor bỏ sót
+          bản ghi khi status thay đổi đồng thời bởi một worker khác.
+        - Mỗi reservation được re-check dưới lock theo thứ tự inventory -> reservations.
+        - max_batches giới hạn số batch và do đó giới hạn số candidate được xử lý.
         """
         validated_batch = _validate_positive_int(batch_size, "batch_size")
-        expired_count = 0
+        validated_max_batches = _validate_positive_int(max_batches, "max_batches")
+        sweep_cutoff = _utc_now()
 
-        while True:
-            now = _utc_now()
-            candidates = (
-                self._db.execute(
-                    text(
-                        """
-                        SELECT reservation_id
-                        FROM reservations
-                        WHERE status = 'HELD' AND expires_at <= :now
-                        ORDER BY expires_at ASC
-                        LIMIT :batch_size
-                        """
-                    ),
-                    {"now": now, "batch_size": validated_batch},
-                )
-                .scalars()
-                .all()
+        # Snapshot IDs once. Concurrent workers may change status afterwards,
+        # but they cannot shift the pagination window and hide earlier IDs.
+        candidate_ids = (
+            self._db.execute(
+                text(
+                    """
+                    SELECT reservation_id
+                    FROM reservations
+                    WHERE status = 'HELD' AND expires_at <= :cutoff
+                    ORDER BY expires_at ASC, reservation_id ASC
+                    LIMIT :max_candidates
+                    """
+                ),
+                {
+                    "cutoff": sweep_cutoff,
+                    "max_candidates": validated_batch * validated_max_batches,
+                },
             )
-            self._db.commit()
+            .scalars()
+            .all()
+        )
+        self._db.commit()
 
-            if not candidates:
-                break
-
-            batch_expired = 0
-            for candidate_id in candidates:
+        expired_count = 0
+        for offset in range(0, len(candidate_ids), validated_batch):
+            batch_ids = candidate_ids[offset : offset + validated_batch]
+            for candidate_id in batch_ids:
                 res_id = str(candidate_id)
 
                 def _expire_one(target_id: str = res_id) -> bool:
@@ -653,15 +719,13 @@ class ReservationService:
                     except ReservationNotFoundError:
                         self._db.commit()
                         return False
-                    did_expire = self._expire_locked_reservation(target_id, row, current_now)
+                    did_expire = self._expire_locked_reservation(
+                        target_id, row, current_now
+                    )
                     self._db.commit()
                     return did_expire
 
                 if self._run_with_deadlock_retry(_expire_one):
                     expired_count += 1
-                    batch_expired += 1
-
-            if len(candidates) < validated_batch or batch_expired == 0:
-                break
 
         return expired_count

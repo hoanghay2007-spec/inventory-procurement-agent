@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [docs/shared-contracts-final]
+    branches: [main]
 
 permissions:
   contents: read
@@ -15,9 +15,22 @@ concurrency:
 
 jobs:
   pytest:
-    name: pytest (Python 3.11)
+    name: pytest (Python 3.11 + MySQL 8.0)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test_root_password
+          MYSQL_DATABASE: inventory_agent
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,5 +47,33 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      - name: Initialize MySQL schema and seed data
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import pymysql
+          from pymysql.constants import CLIENT
+
+          conn = pymysql.connect(
+              host="127.0.0.1",
+              port=3306,
+              user="root",
+              password="test_root_password",
+              charset="utf8mb4",
+              client_flag=CLIENT.MULTI_STATEMENTS,
+              autocommit=True,
+          )
+          try:
+              with conn.cursor() as cur:
+                  for sql_file in ("scripts/init_db.sql", "scripts/seed_db.sql"):
+                      cur.execute(Path(sql_file).read_text(encoding="utf-8"))
+                      while cur.nextset():
+                          pass
+          finally:
+              conn.close()
+          PY
+
       - name: Run test suite
-        run: python -m pytest -q
+        env:
+          DATABASE_URL: mysql+pymysql://root:test_root_password@127.0.0.1:3306/inventory_agent
+        run: python -m pytest -v
