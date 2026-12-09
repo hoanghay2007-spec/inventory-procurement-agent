@@ -255,3 +255,124 @@ def test_mock_offer_generator_rejects_malformed_template():
     malformed = {"offer_templates": [{"product_id": "PHY-LAB-01"}]}
     with pytest.raises(ValueError, match="thiếu field"):
         generate_offers("PHY-LAB-01", NOW, dataset=malformed)
+
+
+# ---------- Contract v2 (procurement-plan.md mục 3, 4, 5.3, 5.4, 8) ----------
+
+def summary(p):
+    """(supplier_id, source_agent, reasons) theo đúng thứ tự trong rejected_offers."""
+    return [(r.supplier_id, r.source_agent, r.reasons) for r in p.rejected_offers]
+
+
+def test_one_offer_gets_all_four_feasibility_reasons():          # mục 8.3
+    stale = (NOW - timedelta(days=2)).isoformat()
+    p = plan([offer(timestamp=stale, available_stock=1, lead_time=9)], budget=1)
+    assert reasons_of(p, "supplier-A") == [["STALE_OFFER", "INSUFFICIENT_STOCK", "MISSES_DEADLINE", "OVER_BUDGET"]]
+    assert p.reason == "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"
+
+
+@pytest.mark.parametrize("offers,budget,expected", [               # mục 8.4: đủ 7 mã
+    ([], None, "NO_OFFERS"),
+    ([{"price": "x"}], None, "NO_VALID_OFFERS"),
+    ([offer(timestamp=(NOW - timedelta(days=2)).isoformat()),
+      offer(supplier_id="supplier-B", timestamp=(NOW - timedelta(days=3)).isoformat())], None, "ALL_OFFERS_STALE"),
+    ([offer(available_stock=1), offer(supplier_id="supplier-B", available_stock=2)], None,
+     "INSUFFICIENT_SUPPLIER_STOCK"),
+    ([offer(lead_time=9), offer(supplier_id="supplier-B", lead_time=4)], None, "NO_SUPPLIER_MEETS_DEADLINE"),
+    ([offer(), offer(supplier_id="supplier-B", price=70000)], 100000, "NO_SUPPLIER_WITHIN_BUDGET"),
+    ([offer(available_stock=1, lead_time=9)], None, "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"),
+])
+def test_every_infeasible_reason(offers, budget, expected):
+    assert plan(offers, budget=budget).reason == expected
+
+
+def test_rejected_only_before_step_6_is_no_valid_offers():
+    p = plan([offer(timestamp=(NOW + timedelta(hours=1)).isoformat()), offer(product_id="PHY-LAB-02")])
+    assert p.reason == "NO_VALID_OFFERS"
+
+
+@pytest.mark.parametrize("skew,accepted", [                       # mục 8.5
+    (timedelta(minutes=4, seconds=59), True),
+    (timedelta(minutes=5), True),
+    (timedelta(minutes=5, seconds=1), False),
+])
+def test_clock_skew_threshold(skew, accepted):
+    p = plan([offer(timestamp=(NOW + skew).isoformat())])
+    assert p.feasible is accepted
+    if not accepted:
+        assert reasons_of(p, "supplier-A") == [["FUTURE_TIMESTAMP"]]
+
+
+def test_duplicate_same_instant_in_two_timezones_processed_once():  # mục 8.6
+    ts = NOW - timedelta(hours=1)
+    utc = offer(timestamp=ts.isoformat().replace("+00:00", "Z"))
+    vn = offer(timestamp=ts.astimezone(timezone(timedelta(hours=7))).isoformat())
+    p = plan([utc, vn])
+    assert p.feasible and p.rejected_offers == []
+
+
+def test_conflict_produces_exactly_one_rejected_element():       # mục 8.7
+    p = plan([offer(price=65000), offer(price=60000), offer(price=61000)])
+    assert summary(p) == [("supplier-A", "mock-supplier-agent", ["CONFLICTING_OFFER"])]
+
+
+def test_future_offer_cannot_supersede_older_valid_offer():       # mục 3: bước 2 trước bước 5
+    older = offer(price=65000)
+    future = offer(price=50000, timestamp=(NOW + timedelta(hours=1)).isoformat())
+    p = plan([future, older])
+    assert p.feasible and p.selected_supplier.price == 65000
+    assert reasons_of(p, "supplier-A") == [["FUTURE_TIMESTAMP"]]   # không có SUPERSEDED
+
+
+def test_two_source_agents_same_supplier_do_not_supersede_each_other():   # mục 8.9
+    a = offer(source_agent="agent-B", timestamp=(NOW - timedelta(hours=1)).isoformat())
+    b = offer(source_agent="agent-A", timestamp=(NOW - timedelta(hours=3)).isoformat())
+    for offers in ([a, b], [b, a]):
+        p = plan(offers)
+        assert p.rejected_offers == []                              # không ai bị SUPERSEDED
+        assert p.selected_supplier.source_agent == "agent-A"        # hòa hết -> source_agent
+
+
+def test_ranking_source_agent_is_last_tie_break():               # mục 8.11
+    offers = [
+        offer(supplier_id="supplier-B", source_agent="agent-A", price=60000),
+        offer(supplier_id="supplier-A", source_agent="agent-Z", price=60000),
+        offer(supplier_id="supplier-A", source_agent="agent-Y", price=60000),
+    ]
+    for order in (offers, offers[::-1]):
+        s = plan(order).selected_supplier
+        assert (s.supplier_id, s.source_agent) == ("supplier-A", "agent-Y")
+
+
+def test_rejected_offers_full_content_and_order():               # mục 8.12
+    old_ts = (NOW - timedelta(hours=3)).isoformat()
+    offers = [
+        {"price": "x"},                                                      # INVALID, không có supplier_id
+        offer(supplier_id="supplier-C", available_stock=1),
+        offer(supplier_id="supplier-B", price=60000),
+        offer(supplier_id="supplier-B", price=61000),                        # conflict với dòng trên
+        offer(supplier_id="supplier-A", source_agent="agent-2", lead_time=9),
+        offer(supplier_id="supplier-A", source_agent="agent-1", price=50000, timestamp=old_ts),
+        offer(supplier_id="supplier-A", source_agent="agent-1", product_id="PHY-LAB-02"),
+        offer(supplier_id="supplier-A", source_agent="agent-1"),             # bản mới nhất, khả thi
+    ]
+    p = plan(offers)
+    assert p.selected_supplier.source_agent == "agent-1" and p.selected_supplier.price == 65000
+    assert summary(p) == [
+        ("supplier-A", "agent-1", ["SUPERSEDED"]),            # timestamp cũ hơn
+        ("supplier-A", "agent-1", ["PRODUCT_MISMATCH"]),
+        ("supplier-A", "agent-2", ["MISSES_DEADLINE"]),
+        ("supplier-B", "mock-supplier-agent", ["CONFLICTING_OFFER"]),
+        ("supplier-C", "mock-supplier-agent", ["INSUFFICIENT_STOCK"]),
+        (None, None, ["INVALID_OFFER"]),                      # null xếp sau cùng
+    ]
+    assert plan(offers[::-1]).rejected_offers == p.rejected_offers
+
+
+def test_output_timestamps_are_utc():
+    vn = timezone(timedelta(hours=7))
+    p = plan([offer(timestamp=(NOW - timedelta(hours=1)).astimezone(vn).isoformat()),
+              offer(supplier_id="supplier-B", available_stock=1,
+                    timestamp=(NOW - timedelta(hours=1)).astimezone(vn).isoformat())])
+    assert p.selected_supplier.offer_timestamp.utcoffset() == timedelta(0)
+    assert all(r.timestamp.utcoffset() == timedelta(0) for r in p.rejected_offers)
