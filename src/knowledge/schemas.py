@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from src.procurement.schemas import SupplierOffer
 
 KnowledgeType = Literal["supplier_offer"]
 KnowledgeStatus = Literal["VALID", "STALE", "REVOKED"]
@@ -28,6 +29,8 @@ def utc_iso(value: datetime) -> str:
     Ví dụ: 2026-12-09T09:00:00.000000Z. Cùng một thời điểm -> cùng một chuỗi,
     bất kể đầu vào ghi +07:00 hay Z, có hay không có phần micro giây.
     """
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp identity phải có timezone")
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
@@ -88,14 +91,14 @@ class KnowledgeItem(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    knowledge_id: str = Field(min_length=64, max_length=64)
+    knowledge_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     knowledge_type: KnowledgeType
     subject_id: str = Field(min_length=1)
     lineage_key: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_agent: str = Field(min_length=1)
     provenance: Provenance
     content: dict[str, Any]
-    content_hash: str = Field(min_length=64, max_length=64)
+    content_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     version: int = Field(ge=1)
     timestamp: AwareDatetime
     TTL: int = Field(gt=0)
@@ -119,6 +122,20 @@ class KnowledgeItem(BaseModel):
             raise ValueError("knowledge_id không khớp knowledge_type/subject_id/source_agent/supplier_id/timestamp")
         if self.content_hash != make_content_hash(self.content):
             raise ValueError("content_hash không khớp content")
+        # Contract yêu cầu content là đúng 8 field SupplierOffer và phải khớp
+        # metadata cấp KnowledgeItem; chỉ hash đúng chưa đủ để bảo đảm semantics.
+        expected_fields = set(SupplierOffer.model_fields)
+        if set(self.content) != expected_fields:
+            raise ValueError("content phải chứa đúng 8 field SupplierOffer")
+        offer = SupplierOffer.model_validate(self.content)
+        if (
+            offer.product_id != self.subject_id
+            or offer.source_agent != self.source_agent
+            or offer.supplier_id != self.provenance.supplier_id
+            or offer.timestamp != self.timestamp
+            or offer.TTL != self.TTL
+        ):
+            raise ValueError("content không nhất quán với subject/source/provenance/timestamp/TTL")
         if self.status_reason not in ALLOWED_REASONS[self.status]:
             raise ValueError(f"status_reason {self.status_reason} không hợp lệ với status {self.status}")
         return self
