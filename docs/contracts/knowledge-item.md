@@ -2,206 +2,182 @@
 
 ## 1. Mục đích
 
-Tài liệu xác định ranh giới tích hợp giữa Persistent Knowledge Logic của TV2 và Database Persistence của TV4 trong Inventory & Procurement Planning Agent.
+Tài liệu xác định Knowledge Item mà Inventory Agent học được từ Agent khác (core: Supplier Offer), ranh giới giữa Knowledge Logic của TV2 và Database Persistence của TV4, và interface persistence TV2 gọi.
 
-Mục tiêu:
-- Thống nhất thông tin tối thiểu của Knowledge Item.
-- Phân biệt Knowledge Semantics và Database Persistence.
-- Xác định trách nhiệm TV2/TV4.
-- Làm cơ sở để hai Owner thống nhất schema trước khi implementation.
+"Học" là cập nhật persistent memory có provenance, version và freshness; không fine-tune model.
 
-**Trạng thái: PENDING TV2 + TV4 CONFIRMATION**
-
-Tài liệu này chưa phải JSON Schema hoàn chỉnh để implementation.
+**Trạng thái:** DRAFT do TV2 đề xuất ngày 09/12/2026, chờ TV4 xác nhận phần persistence (mục 8, 9) trong PR. Quy tắc Supplier Offer (khóa nhận diện, duplicate, conflict, timestamp mới nhất) theo `supplier-offer.md` đã được TV2–TV3 xác nhận ngày 08/12/2026.
 
 ## 2. Ownership
 
-### 2.1. TV2 – Knowledge Logic Owner
+| Nội dung | Owner |
+|---|---|
+| Field, kiểu dữ liệu nghiệp vụ, Content/Provenance semantics | TV2 |
+| Version, Timestamp, TTL, Confidence, Status semantics | TV2 |
+| Receive, Validate, Update, Query, Refresh, Expire rules | TV2 |
+| Duplicate và Conflict handling | TV2 |
+| Database table, column type, index, constraint, migration | TV4 |
+| Transaction, atomicity, concurrency của thao tác persistence | TV4 |
 
-TV2 định nghĩa:
-- Knowledge Item fields và Content semantics.
-- Source Agent và Provenance.
-- Version và Timestamp.
-- TTL, Confidence và Status.
-- Validation và Freshness semantics.
-- Update, Query, Refresh và Expiration semantics.
+TV2 không truy cập Database trực tiếp; chỉ gọi các hàm persistence ở mục 9. TV4 không tự đổi semantics ở mục 3–7.
 
-Vòng đời do TV2 định nghĩa:
+## 3. Knowledge Item Schema
+
+```json
+{
+  "knowledge_id": "3f1c9e0a7b2d...",
+  "knowledge_type": "supplier_offer",
+  "subject_id": "PHY-LAB-01",
+  "lineage_key": "supplier_offer|PHY-LAB-01|supplier-agent-A|supplier-A",
+  "source_agent": "supplier-agent-A",
+  "provenance": {
+    "supplier_id": "supplier-A",
+    "capability": "get_supplier_offer",
+    "trace_id": "trace-001",
+    "received_at": "2026-12-09T09:00:05Z"
+  },
+  "content": {
+    "supplier_id": "supplier-A",
+    "product_id": "PHY-LAB-01",
+    "price": 65000,
+    "available_stock": 50,
+    "lead_time": 2,
+    "timestamp": "2026-12-09T09:00:00Z",
+    "TTL": 86400,
+    "source_agent": "supplier-agent-A"
+  },
+  "content_hash": "9b74c9897bac770ffc029102a200c5de...",
+  "version": 1,
+  "timestamp": "2026-12-09T09:00:00Z",
+  "TTL": 86400,
+  "expires_at": "2026-12-10T09:00:00Z",
+  "confidence": null,
+  "status": "VALID",
+  "status_reason": null
+}
+```
+
+| Field | Kiểu | Bắt buộc | Quy tắc |
+|---|---|---|---|
+| `knowledge_id` | String (64 ký tự hex) | Có | `sha256` của `knowledge_type|subject_id|source_agent|supplier_id|timestamp(UTC ISO)`. Cùng Offer gửi lại → cùng `knowledge_id` (idempotent) |
+| `knowledge_type` | Enum | Có | Core: `supplier_offer` |
+| `subject_id` | String | Có | Với `supplier_offer`: `product_id` |
+| `lineage_key` | String | Có | `knowledge_type|subject_id|source_agent|supplier_id`; nhóm các phiên bản của cùng một nguồn tri thức |
+| `source_agent` | String | Có | Agent cung cấp tri thức (provenance) |
+| `provenance` | Object | Có | `supplier_id` (String, bắt buộc), `capability` (String, bắt buộc), `trace_id` (String/null), `received_at` (Datetime UTC, bắt buộc) |
+| `content` | Object | Có | Với `supplier_offer`: đúng 8 field Supplier Offer, đã validate |
+| `content_hash` | String (64 hex) | Có | `sha256` của `content` dạng JSON chuẩn hóa (sort keys, không khoảng trắng); phân biệt duplicate và conflict |
+| `version` | Integer ≥ 1 | Có | Tăng dần trong cùng `lineage_key` (mục 6). Không phải version của Supplier Offer |
+| `timestamp` | Datetime UTC | Có | Thời điểm nguồn phát hành/cập nhật tri thức (= `content.timestamp`) |
+| `TTL` | Integer > 0 | Có | Giây (= `content.TTL`) |
+| `expires_at` | Datetime UTC | Có | `timestamp + TTL`; lưu sẵn để truy vấn/index |
+| `confidence` | Number 0..1 / null | Không | `null` khi chưa có cơ sở đánh giá; core không dùng để xếp hạng |
+| `status` | Enum | Có | `VALID`, `STALE`, `REVOKED` (mục 4) |
+| `status_reason` | Enum / null | Không | `null` khi `VALID`; `EXPIRED`, `SUPERSEDED` hoặc `CONFLICT` |
+
+`created_at`, `updated_at` là cột kỹ thuật do TV4 quản lý, không thuộc semantics.
+
+## 4. Status
+
+| Status | Ý nghĩa | `status_reason` |
+|---|---|---|
+| `VALID` | Còn hiệu lực, được dùng cho Procurement | `null` |
+| `STALE` | Đã quá `expires_at` | `EXPIRED` |
+| `REVOKED` | Bị thay thế bởi bản mới hơn, hoặc bị loại do xung đột | `SUPERSEDED` / `CONFLICT` |
+
+Chuyển trạng thái hợp lệ: `VALID → STALE`, `VALID → REVOKED`. `STALE` và `REVOKED` là trạng thái cuối, không quay lại `VALID`.
+
+Mỗi `lineage_key` có **tối đa một** item `VALID` tại một thời điểm.
+
+## 5. Lifecycle
 
 ```text
 receive → validate → update → query → refresh → expire
 ```
 
-### 2.2. TV4 – Database Persistence Owner
+1. **Receive:** nhận Supplier Offer từ `get_supplier_offer` (qua Agent Core của TV3).
+2. **Validate (TV2):** Offer hợp lệ theo `supplier-offer.md`; `timestamp` không ở tương lai quá 5 phút; Offer chưa stale tại `received_at`. Không hợp lệ hoặc đã stale → không lưu, ghi log.
+3. **Update (TV2 quyết định, TV4 thực thi nguyên tử):** theo mục 6.
+4. **Query:** chỉ trả item `VALID` và `expires_at > now`.
+5. **Refresh:** không còn item `VALID` cho Product → yêu cầu Offer mới qua Agent Core. Refresh không làm mới `timestamp` của item cũ; Offer mới tạo item mới.
+6. **Expire:** `expire_overdue_knowledge_items(now)` chuyển `VALID → STALE` khi `expires_at <= now`; gọi khi khởi động và trước khi query. Query vẫn lọc `expires_at > now` nên kết quả đúng kể cả khi expire chưa chạy.
 
-TV4 chịu trách nhiệm:
-- Database Table và Data Types.
-- Index, Constraint và Migration.
-- Persistence.
-- Transaction khi cập nhật dữ liệu.
+## 6. Update, Duplicate, Conflict, Versioning
 
-TV4 không tự thay đổi Knowledge Semantics do TV2 định nghĩa. TV2 không tự ý thay đổi Database Schema hoặc truy cập trực tiếp Database của module khác.
+Gọi Offer mới là N, item `VALID` hiện tại cùng `lineage_key` là C.
 
-## 3. Knowledge Item Fields
-
-Theo phân công nhóm, các field semantics tối thiểu do TV2 định nghĩa:
-
-| Field | Owner | Ý nghĩa |
+| # | Trường hợp | Hành động |
 |---|---|---|
-| `content` | TV2 | Nội dung Knowledge |
-| `source_agent` | TV2 | Agent cung cấp Knowledge |
-| `provenance` | TV2 | Nguồn gốc và thông tin truy xuất nguồn |
-| `version` | TV2 | Phiên bản Knowledge |
-| `timestamp` | TV2 | Thời điểm gắn với Knowledge |
-| `TTL` | TV2 | Time To Live |
-| `confidence` | TV2 | Mức độ tin cậy |
-| `status` | TV2 | Trạng thái Knowledge |
+| 1 | Đã có item cùng `knowledge_id`, cùng `content_hash` | Duplicate: không ghi gì (idempotent) |
+| 2 | Đã có item cùng `knowledge_id`, khác `content_hash` | Conflict: item đó `VALID → REVOKED (CONFLICT)` nếu đang `VALID`; không lưu N; ghi log. Không âm thầm giữ một bản bất kỳ |
+| 3 | Chưa có C | Lưu N `VALID`, `version = max(version trong lineage) + 1` (lineage mới: 1) |
+| 4 | Có C, `N.timestamp > C.timestamp` | **Atomic:** C → `REVOKED (SUPERSEDED)` và lưu N `VALID`, `version = C.version + 1` |
+| 5 | Có C, `N.timestamp < C.timestamp` | Tin cũ đến muộn: không lưu, ghi log |
 
-Ví dụ dưới đây chỉ minh họa các field được phân công; chưa chốt kiểu dữ liệu, required/optional, nullable hoặc default:
+Không dùng Last-Write-Wins theo thứ tự nhận message; luôn so `timestamp` của nguồn.
 
-```json
-{
-  "content": {},
-  "source_agent": "supplier-agent-A",
-  "provenance": {},
-  "version": "v1",
-  "timestamp": "2026-12-01T09:00:00Z",
-  "TTL": 86400,
-  "confidence": null,
-  "status": "PENDING"
-}
-```
+## 7. Freshness và Timezone
 
-Không tự bổ sung `knowledge_id`, `subject_id`, `expires_at`, `created_at` hoặc `updated_at` thành field bắt buộc khi TV2/TV4 chưa thống nhất. Ví dụ status `PENDING` không phải enum đã chốt; danh sách status hợp lệ vẫn cần TV2 xác nhận.
+- `timestamp`, `expires_at`, `received_at`: lưu và so sánh ở UTC.
+- `expires_at = timestamp + TTL` (giây). Item còn hiệu lực khi `now < expires_at`.
+- `now` lấy từ đồng hồ Inventory Agent; các máy cần đồng bộ thời gian hệ thống. Ngưỡng 5 phút chỉ để phát hiện clock skew.
 
-## 4. Knowledge Lifecycle
+## 8. Persistence (đề xuất cho TV4 xác nhận)
 
-### 4.1. Receive
+Gợi ý bảng `knowledge_items` (TV4 chọn kiểu cột theo DBMS):
 
-Tiếp nhận Knowledge từ nguồn phù hợp, ví dụ Supplier Offer đã được kiểm tra ở integration boundary.
+| Cột | Gợi ý |
+|---|---|
+| `knowledge_id` | VARCHAR(64), Primary Key |
+| `knowledge_type`, `subject_id`, `source_agent` | VARCHAR, NOT NULL |
+| `lineage_key` | VARCHAR(255), NOT NULL |
+| `provenance`, `content` | JSON/TEXT, NOT NULL |
+| `content_hash` | CHAR(64), NOT NULL |
+| `version` | INTEGER, NOT NULL |
+| `timestamp`, `expires_at` | DATETIME UTC, NOT NULL |
+| `ttl` (map field `TTL`) | INTEGER, NOT NULL |
+| `confidence` | REAL, NULL |
+| `status` | VARCHAR, NOT NULL, CHECK IN (`VALID`, `STALE`, `REVOKED`) |
+| `status_reason` | VARCHAR, NULL |
+| `created_at`, `updated_at` | DATETIME, do TV4 quản lý |
 
-### 4.2. Validate
+Index gợi ý: `(knowledge_type, subject_id, status)`, `(lineage_key, status)`, `(status, expires_at)`.
 
-TV2 xác định:
-- Field bắt buộc và kiểu dữ liệu.
-- Provenance validation.
-- Timestamp/TTL validation.
-- Confidence validation.
-- Version validation.
+Bảo đảm "tối đa một `VALID` mỗi `lineage_key`": TV4 chọn cách phù hợp DBMS (partial unique index nếu DBMS hỗ trợ, hoặc khóa/điều kiện trong transaction).
 
-### 4.3. Update
+## 9. Persistence Interface (TV4 cung cấp, TV2 gọi)
 
-TV2 xác định:
-- Điều kiện tạo Knowledge mới.
-- Điều kiện cập nhật Knowledge cũ.
-- Version semantics.
-- Cách xử lý dữ liệu trùng và xung đột.
+Tham số/kết quả là `KnowledgeItem` (Pydantic model trong `src/knowledge/schemas.py` của TV2) hoặc dict cùng field.
 
-Không mặc định Last-Write-Wins hoặc tự quy định conflict key nếu chưa có thống nhất.
-
-### 4.4. Query
-
-TV2 định nghĩa Query semantics, điều kiện Knowledge hợp lệ và cách xử lý Knowledge hết hạn/stale.
-
-### 4.5. Refresh
-
-TV2 định nghĩa khi nào cần refresh và nguồn nào được truy vấn lại. Refresh không mặc định luôn tạo Version mới.
-
-### 4.6. Expire
-
-TV2 định nghĩa thời điểm Knowledge hết hiệu lực theo TTL/Freshness semantics. TV4 thực hiện persistence tương ứng theo contract đã thống nhất.
-
-## 5. Timestamp, TTL và Freshness
-
-Các nội dung sau cần TV2 xác nhận trước khi tích hợp:
-
-| Nội dung | Owner | Trạng thái |
+| Hàm | Hành vi | Atomic |
 |---|---|---|
-| Timestamp biểu diễn thời điểm nào | TV2 | PENDING |
-| Timestamp format/timezone | TV2 | PENDING |
-| TTL unit | TV2 | PENDING |
-| TTL bắt đầu tính từ thời điểm nào | TV2 | PENDING |
-| Điều kiện Knowledge expired | TV2 | PENDING |
-| Cách lưu Timestamp/TTL trong Database | TV4 | PENDING |
-| Index phục vụ truy vấn Freshness | TV4 | PENDING |
+| `insert_knowledge_item(item) -> bool` | Thêm item; `False` nếu `knowledge_id` đã tồn tại (không ghi đè) | Có |
+| `replace_knowledge_item(old_knowledge_id, new_item) -> bool` | Trong một transaction: chuyển old `VALID → REVOKED (SUPERSEDED)` **chỉ khi old còn `VALID`**, rồi thêm `new_item`. `False` và không thay đổi gì nếu old không còn `VALID` | Có |
+| `revoke_knowledge_item(knowledge_id, reason) -> bool` | `VALID → REVOKED` với `reason`; `False` nếu không còn `VALID` | Có |
+| `expire_overdue_knowledge_items(now) -> int` | `VALID → STALE (EXPIRED)` cho mọi item `expires_at <= now`; trả số item đã chuyển | Có |
+| `get_knowledge_item(knowledge_id) -> item \| None` | Đọc theo khóa chính | — |
+| `get_valid_item(lineage_key, now) -> item \| None` | Item `VALID` của lineage, `expires_at > now` | — |
+| `find_knowledge_items(knowledge_type, subject_id=None, status=None, source_agent=None, valid_at=None) -> list[item]` | Lọc theo tham số; `valid_at` = chỉ `VALID` và `expires_at > valid_at`; sắp xếp `timestamp` giảm dần | — |
+| `max_version(lineage_key) -> int` | Version lớn nhất trong lineage, 0 nếu chưa có | — |
 
-Không tự mặc định TTL là seconds hoặc Timestamp luôn là thời điểm nhận dữ liệu khi TV2 chưa xác nhận.
+Khi `replace_knowledge_item` trả `False` (có cập nhật đồng thời), TV2 đọc lại C và áp dụng lại mục 6 một lần (optimistic concurrency); không retry vô hạn.
 
-## 6. Version và Conflict Handling
+## 10. Integration Tests
 
-TV2 định nghĩa semantics của Version và cách xử lý Knowledge cập nhật từ một hoặc nhiều nguồn. Các trường hợp cần xác định:
-- Knowledge mới hơn so với dữ liệu đang lưu.
-- Knowledge có cùng Version.
-- Knowledge có Version cũ hơn.
-- Hai nguồn cung cấp Knowledge không thống nhất.
-- Knowledge hết hạn được cập nhật lại.
-- Duplicate delivery hoặc retry của cùng một input.
+TV2 xác định expected semantics; TV4 kiểm thử persistence/concurrency:
 
-TV4 bảo đảm thao tác persistence tuân theo quy tắc đã chốt, bao gồm transaction và concurrency ở tầng database. Không coi transport retry của TV3 là thay thế cho deduplication/persistence correctness của TV4.
+1. Lưu Offer hợp lệ → item `VALID`, version 1.
+2. Offer không hợp lệ, stale hoặc timestamp tương lai → không lưu.
+3. Gửi lại đúng Offer (duplicate) → không có bản ghi mới.
+4. Cùng khóa, khác nội dung → `REVOKED (CONFLICT)`, không có item `VALID`.
+5. Offer mới hơn → bản cũ `REVOKED (SUPERSEDED)`, bản mới `VALID`, version + 1.
+6. Offer cũ đến muộn → không thay đổi.
+7. Quá `expires_at` → `STALE (EXPIRED)`; query không trả về.
+8. Nhiều `source_agent`/Supplier cho cùng Product → cùng tồn tại, mỗi lineage một `VALID`.
+9. Restart service → item còn nguyên.
+10. Hai `replace_knowledge_item` đồng thời trên cùng old → chỉ một thành công.
+11. Lỗi giữa chừng khi replace → không mất item `VALID` đang có.
 
-## 7. Persistence Boundary
+## 11. Ownership và thay đổi
 
-TV4 sở hữu Database Persistence của Knowledge.
-
-TV2 không tự ý:
-- Thay đổi Database Schema.
-- Thêm/xóa Database Constraint.
-- Tạo Migration ngoài quy trình thống nhất.
-- Truy cập trực tiếp Database của module khác.
-
-TV4 không tự ý:
-- Thay đổi ý nghĩa Knowledge fields.
-- Thay đổi Confidence semantics.
-- Thay đổi TTL/Freshness rules.
-- Thay đổi Version semantics.
-- Tự quyết định Knowledge nào được coi là hợp lệ.
-
-Thay đổi ảnh hưởng cả hai module cần được TV2 và TV4 thống nhất trước khi merge.
-
-## 8. Required Integration Tests
-
-Các trường hợp cần TV2 và TV4 thống nhất expected result:
-1. Receive Knowledge hợp lệ.
-2. Reject Knowledge không hợp lệ.
-3. Update Knowledge.
-4. Query Knowledge đã lưu.
-5. Refresh Knowledge.
-6. Knowledge hết TTL.
-7. Query Knowledge đã expired.
-8. Knowledge có Version mới/cũ.
-9. Knowledge từ nhiều Source Agent.
-10. Database Persistence sau khi Service restart.
-11. Update thất bại không làm mất Knowledge hợp lệ đang có.
-12. Duplicate input không gây cập nhật ngoài ý muốn.
-
-TV2 xác định expected semantics; TV4 xác định persistence/concurrency tests.
-
-## 9. Pending Owner Confirmation
-
-### TV2 cần xác nhận
-1. JSON Schema hoàn chỉnh.
-2. Kiểu dữ liệu và required/optional của từng field.
-3. Content và Provenance structure.
-4. Version semantics.
-5. Timestamp meaning/format/timezone.
-6. TTL unit và expiration semantics.
-7. Confidence range/meaning.
-8. Danh sách Status hợp lệ.
-9. Receive, Validate, Update, Query, Refresh và Expire rules.
-10. Duplicate và conflict handling.
-
-### TV4 cần xác nhận
-1. Database Schema và mapping fields.
-2. Data Types, Primary Key và Index.
-3. Unique Constraint nếu cần.
-4. Transaction boundary và concurrency behavior.
-5. Migration strategy.
-6. Persistence behavior khi Update thất bại.
-
-### Hai Owner cần thống nhất
-- Contract giữa Knowledge Logic và Persistence.
-- Quy tắc xử lý dữ liệu trùng.
-- Quy tắc Update đồng thời.
-- Expected result của Integration Tests.
-
-Không tự điền các nội dung Pending bằng giả định của TV3 hoặc biến ví dụ minh họa thành schema implementation bắt buộc.
+Thay đổi field, status hoặc rule ảnh hưởng cả TV2 và TV4 phải được hai Owner thống nhất trước khi merge.
