@@ -16,7 +16,7 @@ SEED_PATH = Path(__file__).resolve().parents[2] / "data" / "products" / "invento
 
 class AvailabilityProvider(Protocol):
     def available_quantity(self, product_id: str) -> int:
-        """Số lượng khả dụng = on_hand - reserved; 0 nếu không có dữ liệu."""
+        """Số lượng khả dụng = on_hand - reserved; 0 nếu SKU không tồn tại. Lỗi DB/integrity phải được propagate, không chuyển thành 0."""
         ...
 
 
@@ -31,4 +31,4 @@ class SeedAvailability:
         }
 
     def available_quantity(self, product_id: str) -> int:
-        return self._available.get(product_id, 0)
+        return self._available.get(product_id, 0)  # Seed/mock: SKU chưa có trong seed được xem là không có tồn
