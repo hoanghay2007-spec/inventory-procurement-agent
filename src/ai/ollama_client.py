@@ -99,6 +99,7 @@ class OllamaClient:
             "stream": False,
             "format": build_schema(candidates),
             "options": {"temperature": 0},
+            "keep_alive": "30m",  # giữ model trong RAM, tránh nạp lại (cold start) khi demo
         }
         try:
             response = httpx.post(f"{self.base_url}/api/chat", json=body, timeout=self.timeout)
