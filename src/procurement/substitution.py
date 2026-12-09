@@ -137,6 +137,11 @@ class SubstitutionEngine:
 
         Raise KeyError nếu product_id không có trong Product Dataset.
         """
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            raise ValueError("quantity must be a positive integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= DEFAULT_LIMIT:
+            raise ValueError(f"limit must be an integer between 1 and {DEFAULT_LIMIT}")
+
         original = self.products[product_id]
         base = {"original_product_id": product_id, "requested_quantity": quantity}
 
