@@ -4,7 +4,7 @@ Nguyên tắc "LLM đề xuất, code kiểm chứng" (ADR-0003, structured-requ
 1. Luật trích xuất các giá trị có bằng chứng rõ trong câu.
 2. LLM (Ollama) giúp chọn SKU trong danh sách ngắn khi luật chưa đủ chắc.
 3. Mọi kết quả qua Pydantic validation; LLM lỗi/timeout/output sai -> chỉ dùng luật.
-4. Thiếu hoặc mơ hồ -> Clarification, không đoán SKU/số lượng.
+4. Thiếu hoặc mơ hồ -> Clarification, không đoán SKU, số lượng, giờ deadline hay ngân sách.
 Owner: TV2.
 """
 from __future__ import annotations
@@ -149,21 +149,28 @@ def parse_request(
     deadline = extract_deadline(text, now)
     if not deadline.found and extraction and extraction.deadline_text:
         deadline = extract_deadline(extraction.deadline_text, now)
-    if deadline.found and deadline.value is None:
+    if deadline.invalid:
         return done(clarification=_clarify(
-            "INVALID_DEADLINE", "Thời hạn không hợp lệ hoặc đã qua. Bạn cho biết lại ngày cần hàng?",
+            "INVALID_DEADLINE", "Thời hạn không hợp lệ hoặc đã qua. Bạn cho biết lại ngày giờ cần hàng?",
             ["deadline"]))
+    if deadline.needs_time:
+        return done(clarification=_clarify(
+            "AMBIGUOUS_DEADLINE", "Bạn cần hàng trước mấy giờ của ngày đó (ví dụ 17h)?", ["deadline"]))
 
     budget = extract_budget(text)
-    if budget is None and extraction and extraction.budget_text:
+    if not budget.amounts and not budget.non_integer and extraction and extraction.budget_text:
         budget = extract_budget(extraction.budget_text)
+    if budget.ambiguous:
+        return done(clarification=_clarify(
+            "AMBIGUOUS_BUDGET", "Câu có nhiều khoản tiền. Ngân sách tối đa (VND) của bạn là bao nhiêu?",
+            ["budget"], [str(a) for a in budget.amounts]))
 
     try:
         request = StructuredRequest(
             product=product,
             quantity=quantity,
             deadline=deadline.value,
-            budget=budget,
+            budget=budget.value,
             allow_substitute=wants_substitute(text),
             require_reservation=wants_reservation(text),
         )
