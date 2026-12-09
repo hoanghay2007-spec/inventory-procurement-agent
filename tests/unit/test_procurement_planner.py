@@ -190,3 +190,68 @@ def test_mock_offers_only_contain_contract_fields():
     expected_fields = {"supplier_id", "product_id", "price", "available_stock",
                        "lead_time", "timestamp", "TTL", "source_agent"}
     assert payload["offers"] and all(set(o) == expected_fields for o in payload["offers"])
+
+@pytest.mark.parametrize("requested,available,budget", [
+    (0, 0, None),
+    (10, -1, None),
+    (10, 0, -1),
+    (10, 0, True),
+])
+def test_invalid_planner_numeric_inputs_rejected(requested, available, budget):
+    with pytest.raises(ValueError):
+        build_procurement_plan(
+            "PHY-LAB-01", requested, available, [offer()], NOW, None, budget
+        )
+
+
+def test_planner_rejects_non_list_offers():
+    with pytest.raises(ValueError, match="offers"):
+        build_procurement_plan("PHY-LAB-01", 30, 18, None, NOW)  # type: ignore[arg-type]
+
+
+def test_mixed_invalid_and_constraint_rejections_classify_constraint_reason():
+    p = plan(
+        [
+            offer(supplier_id="supplier-invalid", price=-10),
+            offer(supplier_id="supplier-low-stock", available_stock=1),
+        ]
+    )
+    assert not p.feasible
+    assert p.reason == "INSUFFICIENT_SUPPLIER_STOCK"
+
+
+def test_multiple_constraint_types_classify_as_all_constraints():
+    p = plan(
+        [
+            offer(supplier_id="supplier-stock", available_stock=1),
+            offer(supplier_id="supplier-deadline", lead_time=10),
+        ]
+    )
+    assert p.reason == "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"
+
+
+def test_same_supplier_same_timestamp_conflict_is_order_independent():
+    offers = [offer(price=65000), offer(price=60000)]
+    first = plan(offers)
+    second = plan(offers[::-1])
+    assert first.reason == second.reason == "NO_VALID_OFFERS"
+    assert reasons_of(first, "supplier-A") == reasons_of(second, "supplier-A")
+
+
+def test_mock_offer_generator_validates_clock_and_source_agent():
+    with pytest.raises(ValueError, match="timezone"):
+        generate_offers("PHY-LAB-01", datetime(2026, 12, 9, 9, 0), dataset=DATASET)
+    with pytest.raises(ValueError, match="source_agent"):
+        generate_offers("PHY-LAB-01", NOW, source_agent=" ", dataset=DATASET)
+
+
+def test_mock_offer_generator_emits_utc_timestamp_for_non_utc_now():
+    local_now = NOW.astimezone(timezone(timedelta(hours=7)))
+    payload = generate_offers("PHY-LAB-01", local_now, dataset=DATASET)
+    assert payload["offers"][0]["timestamp"].endswith("Z")
+
+
+def test_mock_offer_generator_rejects_malformed_template():
+    malformed = {"offer_templates": [{"product_id": "PHY-LAB-01"}]}
+    with pytest.raises(ValueError, match="thiếu field"):
+        generate_offers("PHY-LAB-01", NOW, dataset=malformed)
