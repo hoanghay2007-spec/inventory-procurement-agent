@@ -7,6 +7,7 @@ import pytest
 
 from src.distributed.broker import BrokerClient
 from src.distributed.config import Settings
+from src.common.observability import JsonFormatter
 
 
 class FakeTokenClient:
@@ -65,6 +66,6 @@ async def test_broker_send_receive_and_ack_emit_structured_operation_logs(caplog
     assert completed[2].message_id == "in-001"
     assert batches[0].message_count == 1
 
-    rendered = " ".join(record.getMessage() for record in events)
+    rendered = " ".join(JsonFormatter().format(record) for record in events)
     assert "sensitive-test-token" not in rendered
-    assert all("Authorization" not in request.headers for request in [])
+    assert all(request.headers["Authorization"] == "Bearer sensitive-test-token" for request in requests)
