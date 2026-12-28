@@ -61,12 +61,43 @@ async def test_broker_send_receive_and_ack_emit_structured_operation_logs(caplog
     assert completed[0].trace_id == "trace-001"
     assert completed[0].message_id == "out-001"
     assert completed[0].agent_id == "inventory-agent"
+    assert completed[0].from_agent_id == "inventory-agent"
+    assert completed[0].to_agent_id == "procurement-agent"
+    assert completed[0].conversation_id == "conv-001"
+    assert completed[0].retry_count == 0
     assert completed[0].http_status == 202
     assert completed[1].action == "receive"
+    assert completed[1].to_agent_id == "inventory-agent"
     assert completed[2].message_id == "in-001"
     assert completed[2].trace_id == "trace-001"
+    assert completed[2].from_agent_id == "inventory-agent"
     assert batches[0].message_count == 1
+    assert batches[0].to_agent_id == "inventory-agent"
 
     rendered = " ".join(JsonFormatter().format(record) for record in events)
     assert "sensitive-test-token" not in rendered
     assert all(request.headers["Authorization"] == "Bearer sensitive-test-token" for request in requests)
+
+
+
+@pytest.mark.anyio
+async def test_broker_receive_invalid_json_emits_safe_failure_log(caplog):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not-json")
+
+    settings = Settings(agent_id="inventory-agent", broker_url="https://broker.example")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        broker = BrokerClient(FakeTokenClient(), settings, client)
+        with caplog.at_level(logging.WARNING, logger="inventory_agent.broker"):
+            with pytest.raises(Exception, match="invalid JSON"):
+                await broker.receive(wait=1)
+
+    failures = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "broker_operation_failed"
+    ]
+    assert len(failures) == 1
+    assert failures[0].action == "receive"
+    assert failures[0].error == "INVALID_JSON"
+    assert failures[0].outcome == "failure"
+    assert failures[0].to_agent_id == "inventory-agent"
