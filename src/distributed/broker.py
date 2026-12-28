@@ -275,6 +275,7 @@ class BrokerClient:
             timeout=float(poll_wait + 5),
         )
 
+        parse_started = perf_counter()
         try:
             body = response.json()
         except ValueError as exc:
@@ -285,7 +286,7 @@ class BrokerClient:
                     "action": "receive",
                     "agent_id": self.config.agent_id,
                     "to_agent_id": self.config.agent_id,
-                    "latency_ms": 0,
+                    "latency_ms": round((perf_counter() - parse_started) * 1000, 2),
                     "retry_count": 0,
                     "http_status": response.status_code,
                     "error": "INVALID_JSON",
@@ -313,7 +314,7 @@ class BrokerClient:
                     "action": "receive",
                     "agent_id": self.config.agent_id,
                     "to_agent_id": self.config.agent_id,
-                    "latency_ms": 0,
+                    "latency_ms": round((perf_counter() - parse_started) * 1000, 2),
                     "retry_count": 0,
                     "http_status": response.status_code,
                     "error": "INVALID_RESPONSE_SHAPE",
