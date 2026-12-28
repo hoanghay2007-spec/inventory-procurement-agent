@@ -154,3 +154,8 @@ The script reports sample size, concurrency, wall-clock duration, throughput, mi
 **Measurement boundary:** the benchmark uses `httpx.MockTransport` and an in-memory Registry stub. It measures local Python/AgentClient validation and scheduling overhead only. It excludes sockets, DNS, TLS, actual Registry discovery, remote Agent execution, Broker delivery and database work. Therefore these values must be labeled *local MockTransport benchmark*, never end-to-end Agent/network latency.
 
 For a meaningful comparison, record Python version, OS/CPU, dependency versions, sample size and concurrency. Run multiple independent trials and compare distributions; do not treat one run as a stable performance claim. A future real-network benchmark requires an authorized reachable test Agent and must be reported separately.
+
+
+### Benchmark runner automated checks
+
+`tests/test_direct_http_benchmark.py` covers nearest-rank percentile behavior, empty-sample rejection and a small concurrent benchmark smoke run. The smoke test validates output shape and basic metric invariants; it is not a statistically meaningful performance sample and must not be cited as a performance result.
