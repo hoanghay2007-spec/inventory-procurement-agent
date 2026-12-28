@@ -105,6 +105,36 @@ async def test_unsupported_capability_is_failed_acked(
 
 
 @pytest.mark.anyio
+async def test_unsupported_message_type_sends_error_response_then_acks(broker, config):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(request_message(type="unsupported"))
+
+    broker.send.assert_awaited_once()
+    response = broker.send.await_args.kwargs["payload"]
+    assert response["status"] == "ERROR"
+    assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    assert response["reply_to"] == "msg-001"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
+async def test_malformed_message_without_safe_reply_route_is_discarded(broker, config):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(
+        request_message(
+            **{"from": None},
+            payload={"input": {}},
+        )
+    )
+
+    broker.send.assert_not_awaited()
+    # A terminal poison message must not be retried indefinitely.
+    broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
 async def test_invalid_request_schema_is_failed_acked(broker, config):
     worker = BrokerWorker(broker=broker, config=config)
 
