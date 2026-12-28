@@ -1,7 +1,9 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any
 from urllib.parse import quote
 
@@ -9,6 +11,9 @@ import httpx
 
 from src.distributed.config import Settings, settings
 from src.distributed.identity import IdentityError, IdentityTokenClient
+
+
+logger = logging.getLogger("inventory_agent.broker")
 
 
 class BrokerError(RuntimeError):
@@ -64,9 +69,13 @@ class BrokerClient:
             f"{self.config.broker_url.rstrip('/')}{path}"
         )
 
-        base_headers = dict(
-            kwargs.pop("headers", {})
-        )
+        base_headers = dict(kwargs.pop("headers", {}))
+        body = kwargs.get("json")
+        message_id = body.get("message_id") if isinstance(body, dict) else None
+        if message_id is None and "/messages/" in path:
+            message_id = path.split("/messages/", 1)[1].split("/", 1)[0]
+        action = "send" if path == "/send" else "receive" if path.startswith("/receive") else "ack" if "/ack" in path else method.lower()
+        started = perf_counter()
 
         # Retry exactly once after HTTP 401.
         # Do not blindly retry network failures because POST /send
@@ -91,11 +100,37 @@ class BrokerClient:
                 )
 
             except IdentityError as exc:
+                logger.warning(
+                    "Broker authentication setup failed",
+                    extra={
+                        "event": "broker_operation_failed",
+                        "action": action,
+                        "trace_id": trace_id,
+                        "message_id": message_id,
+                        "agent_id": self.config.agent_id,
+                        "latency_ms": round((perf_counter() - started) * 1000, 2),
+                        "retry_count": attempt,
+                        "error": "IDENTITY_ERROR",
+                    },
+                )
                 raise BrokerError(
                     "Broker authentication setup failed"
                 ) from exc
 
             except httpx.HTTPError as exc:
+                logger.warning(
+                    "Broker network request failed",
+                    extra={
+                        "event": "broker_operation_failed",
+                        "action": action,
+                        "trace_id": trace_id,
+                        "message_id": message_id,
+                        "agent_id": self.config.agent_id,
+                        "latency_ms": round((perf_counter() - started) * 1000, 2),
+                        "retry_count": attempt,
+                        "error": type(exc).__name__,
+                    },
+                )
                 raise BrokerError(
                     f"Broker {method} {path} network request failed"
                 ) from exc
@@ -109,12 +144,40 @@ class BrokerClient:
                 continue
 
             if response.status_code >= 400:
+                logger.warning(
+                    "Broker operation returned an error",
+                    extra={
+                        "event": "broker_operation_failed",
+                        "action": action,
+                        "trace_id": trace_id,
+                        "message_id": message_id,
+                        "agent_id": self.config.agent_id,
+                        "latency_ms": round((perf_counter() - started) * 1000, 2),
+                        "retry_count": attempt,
+                        "http_status": response.status_code,
+                        "error": f"HTTP_{response.status_code}",
+                    },
+                )
                 # Never expose response body or Authorization in errors.
                 raise BrokerError(
                     f"Broker {method} {path} failed with HTTP "
                     f"{response.status_code}"
                 )
 
+            logger.info(
+                "Broker operation completed",
+                extra={
+                    "event": "broker_operation_completed",
+                    "action": action,
+                    "trace_id": trace_id,
+                    "message_id": message_id,
+                    "agent_id": self.config.agent_id,
+                    "latency_ms": round((perf_counter() - started) * 1000, 2),
+                    "retry_count": attempt,
+                    "http_status": response.status_code,
+                    "outcome": "success",
+                },
+            )
             return response
 
         raise BrokerError(
@@ -200,12 +263,33 @@ class BrokerClient:
             ) from exc
 
         if isinstance(body, list):
-            return body
+            messages = body
+            logger.info(
+                "Broker receive batch parsed",
+                extra={
+                    "event": "broker_receive_batch",
+                    "action": "receive",
+                    "agent_id": self.config.agent_id,
+                    "message_count": len(messages),
+                    "outcome": "success",
+                },
+            )
+            return messages
 
         if isinstance(body, dict):
             messages = body.get("messages")
 
             if isinstance(messages, list):
+                logger.info(
+                    "Broker receive batch parsed",
+                    extra={
+                        "event": "broker_receive_batch",
+                        "action": "receive",
+                        "agent_id": self.config.agent_id,
+                        "message_count": len(messages),
+                        "outcome": "success",
+                    },
+                )
                 return messages
 
             if not body:
