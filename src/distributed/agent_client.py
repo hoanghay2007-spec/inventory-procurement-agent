@@ -286,6 +286,24 @@ class AgentClient:
             if result.to != self.config.agent_id:
                 raise AgentProtocolError("Response recipient does not match caller")
 
+            logger.info(
+                "Direct Agent invocation completed",
+                extra={
+                    "event": "agent_invocation_completed",
+                    "outcome": "success",
+                    "agent_id": provider.agent_id,
+                    "from_agent_id": self.config.agent_id,
+                    "to_agent_id": provider.agent_id,
+                    "agent_path": f"{self.config.agent_id}->{provider.agent_id}",
+                    "operation": capability.strip(),
+                    "message_id": request_message_id,
+                    "conversation_id": conversation_id,
+                    "trace_id": trace_id,
+                    "latency_ms": round((perf_counter() - invocation_started) * 1000, 2),
+                    "retry_count": attempt,
+                    "http_status": response.status_code,
+                },
+            )
             return result
 
         raise AgentUnavailableError(
