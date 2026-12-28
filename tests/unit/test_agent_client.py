@@ -305,3 +305,89 @@ async def test_invoke_success_emits_correlated_completion_log(caplog):
     assert event.retry_count == 0
     assert event.http_status == 200
     assert event.latency_ms >= 0
+
+
+@pytest.mark.anyio
+async def test_invoke_timeout_emits_terminal_failure_log(caplog):
+    async def handler(request):
+        raise httpx.ReadTimeout("timeout")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent"),
+            client,
+        )
+        with caplog.at_level(logging.WARNING, logger="src.distributed.agent_client"):
+            with pytest.raises(AgentUnavailableError):
+                await agent.invoke(
+                    "supplier.search", {}, conversation_id="failure-conv",
+                    trace_id="failure-trace",
+                )
+
+    events = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "agent_invocation_failed"
+    ]
+    assert len(events) == 1
+    event = events[0]
+    assert event.outcome == "failure"
+    assert event.error == "TIMEOUT"
+    assert event.from_agent_id == "inventory-agent"
+    assert event.to_agent_id == "supplier-agent"
+    assert event.conversation_id == "failure-conv"
+    assert event.trace_id == "failure-trace"
+    assert event.latency_ms >= 0
+
+
+@pytest.mark.anyio
+async def test_invoke_invalid_json_emits_terminal_failure_log(caplog):
+    async def handler(request):
+        return httpx.Response(200, content=b"not-json")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent"),
+            client,
+        )
+        with caplog.at_level(logging.WARNING, logger="src.distributed.agent_client"):
+            with pytest.raises(AgentProtocolError, match="invalid JSON"):
+                await agent.invoke(
+                    "supplier.search", {}, conversation_id="bad-json-conv",
+                    trace_id="bad-json-trace",
+                )
+
+    events = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "agent_invocation_failed"
+    ]
+    assert len(events) == 1
+    assert events[0].error == "INVALID_JSON"
+    assert events[0].http_status == 200
+    assert events[0].trace_id == "bad-json-trace"
+
+
+@pytest.mark.anyio
+async def test_invoke_registry_unavailable_emits_failure_log(caplog):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))) as client:
+        agent = AgentClient(
+            FakeRegistry(error=RegistryError("private registry detail")),
+            Settings(agent_id="inventory-agent"),
+            client,
+        )
+        with caplog.at_level(logging.WARNING, logger="src.distributed.agent_client"):
+            with pytest.raises(AgentUnavailableError):
+                await agent.invoke(
+                    "supplier.search", {}, conversation_id="registry-conv",
+                    trace_id="registry-trace",
+                )
+
+    events = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "agent_invocation_failed"
+    ]
+    assert len(events) == 1
+    assert events[0].error == "REGISTRY_UNAVAILABLE"
+    assert events[0].trace_id == "registry-trace"
+    assert "private registry detail" not in events[0].getMessage()
