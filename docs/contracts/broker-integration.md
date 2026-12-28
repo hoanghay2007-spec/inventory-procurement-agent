@@ -453,19 +453,22 @@ Với terminal malformed envelope:
 
 Các lỗi hạ tầng/transient không thể tạo một response đáng tin cậy (ví dụ Broker send failure hoặc lỗi network trong lúc xử lý) không được ACK. ACK `success` ở đây xác nhận message đã được xử lý hoặc loại bỏ có chủ đích ở tầng transport, không xác nhận business operation thành công.
 
-Cơ chế lưu trạng thái xử lý và replay response phải được TV3, TV4 thống nhất trước khi triển khai.
+Cơ chế lưu trạng thái đã xử lý và replay business result khi ACK thất bại phải dựa trên TV4 ProcessedRequest/Idempotency Contract; TV3 không tự tạo persistence riêng.
 
 ## 8. Retry và Failure Handling
 
 ### 8.1. Retry
 
-Chỉ retry lỗi transient phù hợp:
+Chỉ retry lỗi transient phù hợp và phải có giới hạn. Với Direct HTTP Agent-to-Agent invocation, cấu hình theo phạm vi hiện tại:
 
-- Network timeout.
-- Temporary Broker unavailable.
-- Temporary Identity unavailable.
+- `EXTERNAL_AGENT_TIMEOUT=3` giây (có thể điều chỉnh theo môi trường).
+- `MAX_RETRIES=2` lần retry sau lần gọi đầu tiên.
+- Backoff: `0.5s`, sau đó `1.0s`.
+- Retry network timeout / request transport errors và HTTP `502`, `503`, `504`.
+- Không retry HTTP `4xx` terminal, invalid response hoặc lỗi validation.
+- Chỉ retry POST khi có `Idempotency-Key`; giữ nguyên key, `conversation_id` và `trace_id` qua các lần thử. Mỗi lần gửi có `message_id` mới để phân biệt từng transport attempt.
 
-Không retry vô hạn.
+Đối với Broker `POST /send` và ACK, không tự retry mù khi timeout/network error vì request có thể đã được Broker chấp nhận; giữ nguyên message chưa ACK để Broker redeliver và dựa vào TV4 durable idempotency cho side effect. HTTP `401` được refresh token và retry đúng một lần theo Broker contract; `403` không retry.
 
 Khi retry:
 
