@@ -98,8 +98,40 @@ async def test_unsupported_capability_is_failed_acked(
         )
     )
 
+    broker.send.assert_awaited_once()
+    assert broker.send.await_args.kwargs["payload"]["status"] == "ERROR"
+    assert broker.send.await_args.kwargs["payload"]["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
+async def test_unsupported_message_type_sends_error_response_then_acks(broker, config):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(request_message(type="unsupported"))
+
+    broker.send.assert_awaited_once()
+    response = broker.send.await_args.kwargs["payload"]
+    assert response["status"] == "ERROR"
+    assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    assert response["reply_to"] == "msg-001"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
+async def test_malformed_message_without_safe_reply_route_is_discarded(broker, config):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    await worker._process(
+        request_message(
+            **{"from": None},
+            payload={"input": {}},
+        )
+    )
+
     broker.send.assert_not_awaited()
-    broker.ack.assert_awaited_once_with("msg-001", "failed")
+    # A terminal poison message must not be retried indefinitely.
+    broker.ack.assert_awaited_once_with("msg-001", "success")
 
 
 @pytest.mark.anyio
@@ -110,8 +142,12 @@ async def test_invalid_request_schema_is_failed_acked(broker, config):
         request_message(payload={"input": {}})
     )
 
-    broker.send.assert_not_awaited()
-    broker.ack.assert_awaited_once_with("msg-001", "failed")
+    broker.send.assert_awaited_once()
+    response = broker.send.await_args.kwargs["payload"]
+    assert response["status"] == "ERROR"
+    assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    assert response["reply_to"] == "msg-001"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
 
 
 @pytest.mark.anyio
@@ -122,8 +158,9 @@ async def test_message_for_another_agent_is_failed_acked(
 
     await worker._process(request_message(to="another-agent"))
 
-    broker.send.assert_not_awaited()
-    broker.ack.assert_awaited_once_with("msg-001", "failed")
+    broker.send.assert_awaited_once()
+    assert broker.send.await_args.kwargs["payload"]["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
 
 
 @pytest.mark.anyio
@@ -221,8 +258,9 @@ async def test_handler_failure_is_failed_acked(
 
     await worker._process(request_message())
 
-    broker.send.assert_not_awaited()
-    broker.ack.assert_awaited_once_with("msg-001", "failed")
+    broker.send.assert_awaited_once()
+    assert broker.send.await_args.kwargs["payload"]["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
 
 
 @pytest.mark.anyio
@@ -266,8 +304,9 @@ async def test_broker_side_effect_without_payload_key_is_rejected(
     )
 
     # Handler validates the missing key before opening a DB session.
-    broker.send.assert_not_awaited()
-    broker.ack.assert_awaited_once_with("msg-001", "failed")
+    broker.send.assert_awaited_once()
+    assert broker.send.await_args.kwargs["payload"]["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
 
 
 @pytest.mark.anyio
@@ -295,3 +334,73 @@ async def test_broker_side_effect_passes_payload_key_to_dispatcher(
     )
     broker.send.assert_awaited_once()
     broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
+async def test_terminal_insufficient_stock_sends_error_then_acks(broker, config, monkeypatch):
+    from src.reservation.exceptions import InsufficientStockError
+
+    def fail(*args, **kwargs):
+        raise InsufficientStockError("SKU-001", 8, 3)
+
+    monkeypatch.setattr(worker_module, "handle_request", fail)
+    worker = BrokerWorker(broker=broker, config=config)
+    await worker._process(request_message())
+
+    broker.send.assert_awaited_once()
+    response = broker.send.await_args.kwargs["payload"]
+    assert response["status"] == "ERROR"
+    assert response["payload"]["error"]["error_code"] == "INSUFFICIENT_STOCK"
+    assert response["payload"]["error"]["details"]["shortage"] == 5
+    assert response["reply_to"] == "msg-001"
+    assert response["conversation_id"] == "conv-001"
+    assert response["trace_id"] == "trace-001"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
+async def test_terminal_internal_error_does_not_leak_database_details(broker, config, monkeypatch):
+    from src.inventory.service import InventoryDataIntegrityError
+
+    def fail(*args, **kwargs):
+        raise InventoryDataIntegrityError("SKU-001", "SELECT * FROM secrets")
+
+    monkeypatch.setattr(worker_module, "handle_request", fail)
+    worker = BrokerWorker(broker=broker, config=config)
+    await worker._process(request_message())
+
+    response = broker.send.await_args.kwargs["payload"]
+    error = response["payload"]["error"]
+    assert error["error_code"] == "INTERNAL_ERROR"
+    assert "SELECT" not in error["message"]
+    assert "details" not in error
+    broker.ack.assert_awaited_once_with("msg-001", "success")
+
+
+@pytest.mark.anyio
+async def test_unexpected_handler_error_is_not_acked_for_redelivery(broker, config, monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("temporary infrastructure failure")
+
+    monkeypatch.setattr(worker_module, "handle_request", fail)
+    worker = BrokerWorker(broker=broker, config=config)
+    await worker._process(request_message())
+
+    broker.send.assert_not_awaited()
+    broker.ack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_terminal_error_response_send_failure_is_not_acked(broker, config, monkeypatch):
+    from src.reservation.exceptions import InsufficientStockError
+
+    def fail(*args, **kwargs):
+        raise InsufficientStockError("SKU-001", 8, 3)
+
+    monkeypatch.setattr(worker_module, "handle_request", fail)
+    broker.send.side_effect = RuntimeError("broker unavailable")
+    worker = BrokerWorker(broker=broker, config=config)
+    await worker._process(request_message())
+
+    broker.send.assert_awaited_once()
+    broker.ack.assert_not_awaited()

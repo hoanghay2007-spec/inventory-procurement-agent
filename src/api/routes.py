@@ -36,8 +36,11 @@ def build_error_response(
     http_status: int = 400,
     details: dict[str, Any] | None = None,
 ) -> JSONResponse:
-    """Build the agreed Agent Response Envelope for application errors."""
-    error_obj: dict[str, Any] = {"code": error_code, "message": message}
+    """Build the canonical Agent Response Envelope for application errors."""
+    error_obj: dict[str, Any] = {
+        "error_code": error_code,
+        "message": message,
+    }
     if details:
         error_obj["details"] = details
 
