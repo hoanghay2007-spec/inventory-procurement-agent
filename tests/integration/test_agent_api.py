@@ -109,6 +109,12 @@ def test_missing_trace_id_returns_validation_error():
 
     assert response.status_code == 422
     assert response.headers.get("X-Trace-Id")
+    body = response.json()
+    assert body["type"] == "response"
+    assert body["status"] == "ERROR"
+    assert body["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    assert body["reply_to"] == "msg-001"
+    assert body["conversation_id"] == "conv-001"
 
 
 def test_missing_trace_id_uses_incoming_header():
@@ -123,6 +129,10 @@ def test_missing_trace_id_uses_incoming_header():
 
     assert response.status_code == 422
     assert response.headers["X-Trace-Id"] == "incoming-trace-001"
+    body = response.json()
+    assert body["status"] == "ERROR"
+    assert body["trace_id"] == "incoming-trace-001"
+    assert body["payload"]["error"]["error_code"] == "INVALID_REQUEST"
 
 
 def test_internal_error_returns_error_envelope(monkeypatch):
