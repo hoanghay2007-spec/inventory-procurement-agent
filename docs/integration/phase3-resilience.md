@@ -61,6 +61,8 @@ These are code observations, not proof of runtime deployment health.
 | P3-F03 | Multiple ONLINE providers, no target | AmbiguousProviderError; no arbitrary selection | Existing test |
 | P3-F04 | Pinned provider unavailable | Fail for that provider; do not silently switch target | Unit test |
 | P3-R01 | Broker endpoint temporarily unavailable | Worker reconnects after configured delay; cancellation remains responsive | Worker tests |
+| P3-R02 | Shutdown requested during reconnect backoff | Stop event interrupts backoff promptly | Worker test |
+| P3-R03 | Worker task cancelled during reconnect backoff | `CancelledError` propagates; no hidden retry task remains | Worker test |
 | P3-FO01 | Provider failover to alternate Agent | Not enabled without explicit team policy and idempotency guarantees | BLOCKED / design decision |
 | P3-REP01 | Inventory DB replication | Out of core | Not implemented |
 
@@ -76,4 +78,11 @@ These are code observations, not proof of runtime deployment health.
 
 ## 6. Current status
 
-This document defines the Phase 3 implementation boundary and test plan. It does not claim that all tests have been executed. Test status must be updated only after running the tests/CI on the current PR head.
+Current test coverage added on the TV3 branch:
+- Health endpoint 2xx + configured Agent ID.
+- Discovery filters OFFLINE/unknown states; status lookup preserves OFFLINE diagnostics.
+- Stale discovery (provider goes unreachable after ONLINE discovery) fails with `AgentUnavailableError`; no retry without idempotency key.
+- Pinned target does not silently fail over.
+- Broker polling reconnect, stop during reconnect backoff, and cancellation during reconnect backoff.
+
+These are automated tests using ASGI/MockTransport/fakes. They do not establish real deployed multi-Agent availability or real network failover. CI status must be checked against the exact current head.
