@@ -74,7 +74,35 @@ class BrokerClient:
         message_id = body.get("message_id") if isinstance(body, dict) else None
         if message_id is None and "/messages/" in path:
             message_id = path.split("/messages/", 1)[1].split("/", 1)[0]
-        action = "send" if path == "/send" else "receive" if path.startswith("/receive") else "ack" if "/ack" in path else method.lower()
+
+        if path == "/send":
+            action = "send"
+        elif path.startswith("/receive"):
+            action = "receive"
+        elif "/ack" in path:
+            action = "ack"
+        else:
+            action = method.lower()
+
+        conversation_id = body.get("conversation_id") if isinstance(body, dict) else None
+        from_agent_id = None
+        to_agent_id = None
+        if action == "send" and isinstance(body, dict):
+            from_agent_id = body.get("from")
+            to_agent_id = body.get("to")
+        elif action == "receive":
+            to_agent_id = self.config.agent_id
+        elif action == "ack":
+            from_agent_id = self.config.agent_id
+
+        log_context = {
+            "trace_id": trace_id,
+            "message_id": message_id,
+            "conversation_id": conversation_id,
+            "agent_id": self.config.agent_id,
+            "from_agent_id": from_agent_id,
+            "to_agent_id": to_agent_id,
+        }
         started = perf_counter()
 
         # Retry exactly once after HTTP 401.
@@ -105,9 +133,7 @@ class BrokerClient:
                     extra={
                         "event": "broker_operation_failed",
                         "action": action,
-                        "trace_id": trace_id,
-                        "message_id": message_id,
-                        "agent_id": self.config.agent_id,
+                        **log_context,
                         "latency_ms": round((perf_counter() - started) * 1000, 2),
                         "retry_count": attempt,
                         "error": "IDENTITY_ERROR",
@@ -123,9 +149,7 @@ class BrokerClient:
                     extra={
                         "event": "broker_operation_failed",
                         "action": action,
-                        "trace_id": trace_id,
-                        "message_id": message_id,
-                        "agent_id": self.config.agent_id,
+                        **log_context,
                         "latency_ms": round((perf_counter() - started) * 1000, 2),
                         "retry_count": attempt,
                         "error": type(exc).__name__,
@@ -149,9 +173,7 @@ class BrokerClient:
                     extra={
                         "event": "broker_operation_failed",
                         "action": action,
-                        "trace_id": trace_id,
-                        "message_id": message_id,
-                        "agent_id": self.config.agent_id,
+                        **log_context,
                         "latency_ms": round((perf_counter() - started) * 1000, 2),
                         "retry_count": attempt,
                         "http_status": response.status_code,
@@ -169,9 +191,7 @@ class BrokerClient:
                 extra={
                     "event": "broker_operation_completed",
                     "action": action,
-                    "trace_id": trace_id,
-                    "message_id": message_id,
-                    "agent_id": self.config.agent_id,
+                    **log_context,
                     "latency_ms": round((perf_counter() - started) * 1000, 2),
                     "retry_count": attempt,
                     "http_status": response.status_code,
@@ -258,47 +278,65 @@ class BrokerClient:
         try:
             body = response.json()
         except ValueError as exc:
+            logger.warning(
+                "Broker receive returned invalid JSON",
+                extra={
+                    "event": "broker_operation_failed",
+                    "action": "receive",
+                    "agent_id": self.config.agent_id,
+                    "to_agent_id": self.config.agent_id,
+                    "latency_ms": 0,
+                    "retry_count": 0,
+                    "http_status": response.status_code,
+                    "error": "INVALID_JSON",
+                    "outcome": "failure",
+                },
+            )
             raise BrokerError(
                 "Broker receive returned invalid JSON"
             ) from exc
 
         if isinstance(body, list):
             messages = body
-            logger.info(
-                "Broker receive batch parsed",
+        elif isinstance(body, dict):
+            messages = body.get("messages")
+            if messages is None and not body:
+                messages = []
+        else:
+            messages = None
+
+        if not isinstance(messages, list):
+            logger.warning(
+                "Broker receive returned an unsupported response shape",
                 extra={
-                    "event": "broker_receive_batch",
+                    "event": "broker_operation_failed",
                     "action": "receive",
                     "agent_id": self.config.agent_id,
-                    "message_count": len(messages),
-                    "outcome": "success",
+                    "to_agent_id": self.config.agent_id,
+                    "latency_ms": 0,
+                    "retry_count": 0,
+                    "http_status": response.status_code,
+                    "error": "INVALID_RESPONSE_SHAPE",
+                    "outcome": "failure",
                 },
             )
-            return messages
+            raise BrokerError(
+                "Broker receive response must be a list "
+                "or contain a messages list"
+            )
 
-        if isinstance(body, dict):
-            messages = body.get("messages")
-
-            if isinstance(messages, list):
-                logger.info(
-                    "Broker receive batch parsed",
-                    extra={
-                        "event": "broker_receive_batch",
-                        "action": "receive",
-                        "agent_id": self.config.agent_id,
-                        "message_count": len(messages),
-                        "outcome": "success",
-                    },
-                )
-                return messages
-
-            if not body:
-                return []
-
-        raise BrokerError(
-            "Broker receive response must be a list "
-            "or contain a messages list"
+        logger.info(
+            "Broker receive batch parsed",
+            extra={
+                "event": "broker_receive_batch",
+                "action": "receive",
+                "agent_id": self.config.agent_id,
+                "to_agent_id": self.config.agent_id,
+                "message_count": len(messages),
+                "outcome": "success",
+            },
         )
+        return messages
 
     async def ack(
         self,
