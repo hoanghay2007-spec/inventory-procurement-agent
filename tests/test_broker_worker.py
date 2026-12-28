@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -485,3 +486,140 @@ async def test_worker_task_cancellation_does_not_ack_inflight_message(broker, co
         await task
 
     broker.ack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_cancellation_during_threaded_handler_does_not_ack_but_thread_continues(
+    broker, config, monkeypatch
+):
+    """Cancelling to_thread's awaiter does not stop the underlying sync handler."""
+    handler_started = threading.Event()
+    release_handler = threading.Event()
+    handler_finished = threading.Event()
+    observed_keys = []
+
+    def blocking_handler(capability, data, *, idempotency_key=None):
+        observed_keys.append(idempotency_key)
+        handler_started.set()
+        release_handler.wait(timeout=3.0)
+        handler_finished.set()
+        return {"result": "completed-in-thread"}
+
+    monkeypatch.setattr(worker_module, "handle_request", blocking_handler)
+    worker = BrokerWorker(broker=broker, config=config)
+    message = request_message(
+        payload={
+            "capability": "reserve_stock",
+            "input": {"product_id": "SKU-001", "quantity": 1},
+            "idempotency_key": "cancelled-reservation-001",
+        }
+    )
+
+    task = asyncio.create_task(worker._process(message))
+    try:
+        assert await asyncio.to_thread(handler_started.wait, 1.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Cancellation stops the coroutine's wait, not the already-running thread.
+        assert not handler_finished.is_set()
+        broker.ack.assert_not_awaited()
+        assert observed_keys == ["cancelled-reservation-001"]
+    finally:
+        release_handler.set()
+
+    assert await asyncio.to_thread(handler_finished.wait, 1.0)
+
+
+@pytest.mark.anyio
+async def test_receive_and_stop_completion_race_discards_unprocessed_batch(
+    broker, config
+):
+    worker = BrokerWorker(broker=broker, config=config)
+
+    async def receive_then_stop():
+        worker.stop()
+        # Let the stop waiter complete before receive returns, so both tasks
+        # are complete when asyncio.wait() observes the race.
+        await asyncio.sleep(0)
+        return [request_message()]
+
+    broker.receive.side_effect = receive_then_stop
+
+    messages = await worker._receive_or_stop()
+
+    assert messages is None
+    broker.ack.assert_not_awaited()
+
+@pytest.mark.anyio
+async def test_worker_reconnects_after_poll_failure_and_stops_cleanly(broker, config):
+    attempts = 0
+    worker = BrokerWorker(broker=broker, config=config)
+
+    async def receive_with_transient_failure():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("temporary broker outage")
+        worker.stop()
+        return []
+
+    broker.receive.side_effect = receive_with_transient_failure
+
+    await worker.run()
+
+    assert attempts == 2
+
+@pytest.mark.anyio
+async def test_worker_stop_interrupts_reconnect_backoff(broker, config):
+    config = Settings(
+        agent_id="inventory-agent",
+        broker_url="https://broker.example",
+        broker_reconnect_seconds=30.0,
+    )
+    receive_started = asyncio.Event()
+
+    async def failing_receive():
+        receive_started.set()
+        raise RuntimeError("temporary broker outage")
+
+    broker.receive.side_effect = failing_receive
+    worker = BrokerWorker(broker=broker, config=config)
+    task = asyncio.create_task(worker.run())
+
+    await asyncio.wait_for(receive_started.wait(), timeout=1.0)
+    # Allow run() to enter its reconnect wait after the first failure.
+    await asyncio.sleep(0)
+
+    worker.stop()
+    await asyncio.wait_for(task, timeout=1.0)
+
+    assert broker.receive.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_worker_cancellation_during_reconnect_propagates(broker, config):
+    config = Settings(
+        agent_id="inventory-agent",
+        broker_url="https://broker.example",
+        broker_reconnect_seconds=30.0,
+    )
+    receive_started = asyncio.Event()
+
+    async def failing_receive():
+        receive_started.set()
+        raise RuntimeError("temporary broker outage")
+
+    broker.receive.side_effect = failing_receive
+    worker = BrokerWorker(broker=broker, config=config)
+    task = asyncio.create_task(worker.run())
+
+    await asyncio.wait_for(receive_started.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=1.0)
+
+    assert broker.receive.await_count == 1

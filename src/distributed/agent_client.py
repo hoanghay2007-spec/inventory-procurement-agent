@@ -89,6 +89,40 @@ class AgentClient:
             },
         )
 
+    @staticmethod
+    def _log_invocation_failure(
+        *,
+        capability: str,
+        conversation_id: str,
+        trace_id: str,
+        started: float,
+        error: str,
+        caller_agent_id: str = "unknown",
+        agent_id: str | None = None,
+        message_id: str | None = None,
+        http_status: int | None = None,
+        retry_count: int = 0,
+    ) -> None:
+        logger.warning(
+            "Direct Agent invocation failed",
+            extra={
+                "event": "agent_invocation_failed",
+                "outcome": "failure",
+                "agent_id": agent_id,
+                "from_agent_id": caller_agent_id,
+                "to_agent_id": agent_id,
+                "agent_path": f"{caller_agent_id}->{agent_id}" if agent_id else caller_agent_id,
+                "operation": capability,
+                "message_id": message_id,
+                "conversation_id": conversation_id,
+                "trace_id": trace_id,
+                "latency_ms": round((perf_counter() - started) * 1000, 2),
+                "retry_count": retry_count,
+                "http_status": http_status,
+                "error": error,
+            },
+        )
+
     async def close(self) -> None:
         if self._owns_client:
             await self.client.aclose()
@@ -123,10 +157,18 @@ class AgentClient:
         ):
             raise ValueError("idempotency_key must contain 1-128 non-whitespace characters")
         normalized_key = idempotency_key.strip() if idempotency_key is not None else None
+        invocation_started = perf_counter()
+        retry_count = 0
 
         try:
             providers = await self.registry.discover(capability.strip())
         except RegistryError as exc:
+            self._log_invocation_failure(
+                capability=capability.strip(), conversation_id=conversation_id,
+                trace_id=trace_id, started=invocation_started,
+                error="REGISTRY_UNAVAILABLE",
+                caller_agent_id=self.config.agent_id,
+            )
             raise AgentUnavailableError(
                 "Agent Registry discovery is unavailable"
             ) from exc
@@ -138,10 +180,20 @@ class AgentClient:
             ]
 
         if not providers:
+            self._log_invocation_failure(
+                capability=capability.strip(), conversation_id=conversation_id,
+                trace_id=trace_id, started=invocation_started, error="AGENT_NOT_FOUND",
+                caller_agent_id=self.config.agent_id,
+            )
             raise AgentNotFoundError(
                 f"No ONLINE provider found for capability '{capability}'"
             )
         if len(providers) > 1:
+            self._log_invocation_failure(
+                capability=capability.strip(), conversation_id=conversation_id,
+                trace_id=trace_id, started=invocation_started, error="AMBIGUOUS_PROVIDER",
+                caller_agent_id=self.config.agent_id,
+            )
             raise AmbiguousProviderError(
                 "Multiple providers found; specify target_agent_id"
             )
@@ -157,6 +209,12 @@ class AgentClient:
             or parsed.query
             or parsed.fragment
         ):
+            self._log_invocation_failure(
+                capability=capability.strip(), conversation_id=conversation_id,
+                trace_id=trace_id, started=invocation_started,
+                error="INVALID_PROVIDER_ENDPOINT", caller_agent_id=self.config.agent_id,
+                agent_id=provider.agent_id,
+            )
             raise AgentProtocolError(
                 "Provider endpoint is not a valid callable HTTP business endpoint"
             )
@@ -176,6 +234,7 @@ class AgentClient:
         for attempt in range(max_attempts):
             request_message_id = str(uuid4())
             attempt_started = perf_counter()
+            retry_count = attempt
             envelope = {
                 "message_id": request_message_id,
                 "conversation_id": conversation_id,
@@ -212,6 +271,12 @@ class AgentClient:
                     )
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started, error="TIMEOUT",
+                    caller_agent_id=self.config.agent_id, agent_id=provider.agent_id,
+                    message_id=request_message_id, retry_count=retry_count,
+                )
                 raise AgentUnavailableError(
                     f"Agent '{provider.agent_id}' timed out"
                 ) from exc
@@ -236,9 +301,23 @@ class AgentClient:
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
                 if status >= 500:
+                    self._log_invocation_failure(
+                        capability=capability.strip(), conversation_id=conversation_id,
+                        trace_id=trace_id, started=invocation_started,
+                        error="AGENT_UNAVAILABLE", caller_agent_id=self.config.agent_id,
+                        agent_id=provider.agent_id, message_id=request_message_id,
+                        http_status=status, retry_count=retry_count,
+                    )
                     raise AgentUnavailableError(
                         f"Agent '{provider.agent_id}' returned HTTP {status}"
                     ) from exc
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started,
+                    error="HTTP_REJECTED", caller_agent_id=self.config.agent_id,
+                    agent_id=provider.agent_id, message_id=request_message_id,
+                    http_status=status, retry_count=retry_count,
+                )
                 raise AgentProtocolError(
                     f"Agent '{provider.agent_id}' rejected the request with HTTP {status}"
                 ) from exc
@@ -257,6 +336,13 @@ class AgentClient:
                     )
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started,
+                    error=type(exc).__name__, caller_agent_id=self.config.agent_id,
+                    agent_id=provider.agent_id, message_id=request_message_id,
+                    retry_count=retry_count,
+                )
                 raise AgentUnavailableError(
                     f"Agent '{provider.agent_id}' is unreachable"
                 ) from exc
@@ -264,6 +350,13 @@ class AgentClient:
             try:
                 body = response.json()
             except ValueError as exc:
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started, error="INVALID_JSON",
+                    caller_agent_id=self.config.agent_id, agent_id=provider.agent_id,
+                    message_id=request_message_id, http_status=response.status_code,
+                    retry_count=retry_count,
+                )
                 raise AgentProtocolError(
                     "Remote Agent returned invalid JSON"
                 ) from exc
@@ -271,21 +364,81 @@ class AgentClient:
             try:
                 result = AgentResponse.model_validate(body)
             except Exception as exc:
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started,
+                    error="INVALID_RESPONSE_ENVELOPE", caller_agent_id=self.config.agent_id,
+                    agent_id=provider.agent_id, message_id=request_message_id,
+                    http_status=response.status_code, retry_count=retry_count,
+                )
                 raise AgentProtocolError(
                     "Remote Agent returned an invalid Response Envelope"
                 ) from exc
 
             if result.reply_to != request_message_id:
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started, error="REPLY_TO_MISMATCH",
+                    caller_agent_id=self.config.agent_id, agent_id=provider.agent_id,
+                    message_id=request_message_id, http_status=response.status_code,
+                    retry_count=retry_count,
+                )
                 raise AgentProtocolError("Response reply_to does not match request")
             if result.conversation_id != conversation_id:
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started, error="CONVERSATION_ID_MISMATCH",
+                    caller_agent_id=self.config.agent_id, agent_id=provider.agent_id,
+                    message_id=request_message_id, http_status=response.status_code,
+                    retry_count=retry_count,
+                )
                 raise AgentProtocolError("Response conversation_id mismatch")
             if result.trace_id != trace_id:
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started, error="TRACE_ID_MISMATCH",
+                    caller_agent_id=self.config.agent_id, agent_id=provider.agent_id,
+                    message_id=request_message_id, http_status=response.status_code,
+                    retry_count=retry_count,
+                )
                 raise AgentProtocolError("Response trace_id mismatch")
             if result.from_ != provider.agent_id:
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started, error="SENDER_MISMATCH",
+                    caller_agent_id=self.config.agent_id, agent_id=provider.agent_id,
+                    message_id=request_message_id, http_status=response.status_code,
+                    retry_count=retry_count,
+                )
                 raise AgentProtocolError("Response sender does not match provider")
             if result.to != self.config.agent_id:
+                self._log_invocation_failure(
+                    capability=capability.strip(), conversation_id=conversation_id,
+                    trace_id=trace_id, started=invocation_started, error="RECIPIENT_MISMATCH",
+                    caller_agent_id=self.config.agent_id, agent_id=provider.agent_id,
+                    message_id=request_message_id, http_status=response.status_code,
+                    retry_count=retry_count,
+                )
                 raise AgentProtocolError("Response recipient does not match caller")
 
+            logger.info(
+                "Direct Agent invocation completed",
+                extra={
+                    "event": "agent_invocation_completed",
+                    "outcome": "success",
+                    "agent_id": provider.agent_id,
+                    "from_agent_id": self.config.agent_id,
+                    "to_agent_id": provider.agent_id,
+                    "agent_path": f"{self.config.agent_id}->{provider.agent_id}",
+                    "operation": capability.strip(),
+                    "message_id": request_message_id,
+                    "conversation_id": conversation_id,
+                    "trace_id": trace_id,
+                    "latency_ms": round((perf_counter() - invocation_started) * 1000, 2),
+                    "retry_count": attempt,
+                    "http_status": response.status_code,
+                },
+            )
             return result
 
         raise AgentUnavailableError(

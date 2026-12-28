@@ -105,3 +105,61 @@ async def test_duplicate_response_does_not_overwrite_first_result(config):
     assert manager._pending["request-1"].future is future
     manager.discard("request-1", future)
     assert manager._pending == {}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("field", "wrong_value", "error_match"),
+    [
+        ("from", "imposter-agent", "sender mismatch"),
+        ("to", "another-agent", "recipient mismatch"),
+        ("conversation_id", "another-conversation", "conversation_id mismatch"),
+        ("trace_id", "another-trace", "trace_id mismatch"),
+        ("type", "request", "message type is not response"),
+        ("message_id", "", "response message_id is missing"),
+    ],
+)
+async def test_rejects_broker_response_correlation_mismatch(
+    config, field, wrong_value, error_match
+):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-1",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    await manager.handle_response(response(**{field: wrong_value}))
+
+    with pytest.raises(ResponseProtocolError, match=error_match):
+        await manager.wait("request-1", future, timeout=0.1)
+    assert manager._pending == {}
+
+
+@pytest.mark.anyio
+async def test_rejected_broker_response_does_not_resolve_as_success(config, caplog):
+    import logging
+
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-1",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    with caplog.at_level(logging.WARNING, logger="src.distributed.pending_requests"):
+        await manager.handle_response(response(trace_id="wrong-trace"))
+
+    assert future.done()
+    assert not future.cancelled()
+    assert isinstance(future.exception(), ResponseProtocolError)
+    rejected = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "broker_response_rejected"
+    ]
+    assert len(rejected) == 1
+    assert rejected[0].message_id == "response-1"
+    assert rejected[0].reply_to == "request-1"
+    assert rejected[0].trace_id == "wrong-trace"
