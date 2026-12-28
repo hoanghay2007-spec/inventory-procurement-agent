@@ -81,7 +81,7 @@ async def test_valid_request_sends_response_then_acks_success(
     assert response["status"] == "SUCCESS"
     assert response["payload"] == result
 
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -102,7 +102,7 @@ async def test_unsupported_capability_is_failed_acked(
     broker.send.assert_awaited_once()
     assert broker.send.await_args.kwargs["payload"]["status"] == "ERROR"
     assert broker.send.await_args.kwargs["payload"]["payload"]["error"]["error_code"] == "INVALID_REQUEST"
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -116,7 +116,7 @@ async def test_unsupported_message_type_sends_error_response_then_acks(broker, c
     assert response["status"] == "ERROR"
     assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
     assert response["reply_to"] == "msg-001"
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -132,7 +132,7 @@ async def test_malformed_message_without_safe_reply_route_is_discarded(broker, c
 
     broker.send.assert_not_awaited()
     # A terminal poison message must not be retried indefinitely.
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -148,7 +148,7 @@ async def test_invalid_request_schema_is_failed_acked(broker, config):
     assert response["status"] == "ERROR"
     assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
     assert response["reply_to"] == "msg-001"
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -161,7 +161,7 @@ async def test_message_for_another_agent_is_failed_acked(
 
     broker.send.assert_awaited_once()
     assert broker.send.await_args.kwargs["payload"]["payload"]["error"]["error_code"] == "INVALID_REQUEST"
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -203,7 +203,7 @@ async def test_response_message_calls_response_handler_then_acks(
 
     response_handler.assert_called_once_with(message)
     broker.send.assert_not_awaited()
-    broker.ack.assert_awaited_once_with("response-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("response-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -220,7 +220,9 @@ async def test_response_without_handler_is_terminally_acked(broker, config):
 
     broker.send.assert_not_awaited()
     # No correlation consumer can recover this response on redelivery.
-    broker.ack.assert_awaited_once_with("response-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once()
+    generated_trace_id = broker.ack.await_args.kwargs["trace_id"]
+    assert isinstance(generated_trace_id, str) and generated_trace_id
 
 
 @pytest.mark.anyio
@@ -261,7 +263,7 @@ async def test_handler_failure_is_failed_acked(
 
     broker.send.assert_awaited_once()
     assert broker.send.await_args.kwargs["payload"]["payload"]["error"]["error_code"] == "INVALID_REQUEST"
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -279,7 +281,7 @@ async def test_ack_failure_after_response_send_does_not_resend_response(
     await worker._process(request_message())
 
     broker.send.assert_awaited_once()
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -307,7 +309,7 @@ async def test_broker_side_effect_without_payload_key_is_rejected(
     # Handler validates the missing key before opening a DB session.
     broker.send.assert_awaited_once()
     assert broker.send.await_args.kwargs["payload"]["payload"]["error"]["error_code"] == "INVALID_REQUEST"
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -334,7 +336,7 @@ async def test_broker_side_effect_passes_payload_key_to_dispatcher(
         idempotency_key="reserve-order-123",
     )
     broker.send.assert_awaited_once()
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -356,7 +358,7 @@ async def test_terminal_insufficient_stock_sends_error_then_acks(broker, config,
     assert response["reply_to"] == "msg-001"
     assert response["conversation_id"] == "conv-001"
     assert response["trace_id"] == "trace-001"
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
@@ -375,7 +377,7 @@ async def test_terminal_internal_error_does_not_leak_database_details(broker, co
     assert error["error_code"] == "INTERNAL_ERROR"
     assert "SELECT" not in error["message"]
     assert "details" not in error
-    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("msg-001", "success", trace_id="trace-001")
 
 
 @pytest.mark.anyio
