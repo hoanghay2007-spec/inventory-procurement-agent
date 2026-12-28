@@ -1,4 +1,4 @@
-"""Controlled Direct HTTP client benchmark using httpx.MockTransport.
+""""Controlled Direct HTTP client benchmark using httpx.MockTransport.
 
 This measures local client/protocol overhead only. It is NOT a network, Registry,
 remote Agent, Broker, or production latency benchmark.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import statistics
 import time
 from dataclasses import dataclass
@@ -33,9 +34,11 @@ def percentile(values: list[float], percentile_value: float) -> float:
     ordered = sorted(values)
     if not ordered:
         raise ValueError("values must not be empty")
-    # Nearest-rank percentile; avoids interpolation ambiguity for small samples.
-    rank = max(1, int((percentile_value * len(ordered) + 0.999999)))
-    return ordered[min(rank - 1, len(ordered) - 1)]
+    if not math.isfinite(percentile_value) or not 0.0 <= percentile_value <= 1.0:
+        raise ValueError("percentile_value must be between 0 and 1")
+    # Nearest-rank percentile; p=0 is defined as the minimum sample.
+    rank = max(1, math.ceil(percentile_value * len(ordered)))
+    return ordered[rank - 1]
 
 
 def response_for(request_body: dict) -> dict:
