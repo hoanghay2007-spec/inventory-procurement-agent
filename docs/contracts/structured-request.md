@@ -58,29 +58,21 @@ Không thêm field `intent` vào Structured Request ở contract này. Loại ca
 
 - Optional đối với Product Search và Check Availability.
 - Cần khi Procurement phải đáp ứng deadline.
-- Trong Structured Request, `deadline` phải là datetime có timezone rõ ràng, ví dụ `2026-12-05T17:00:00+07:00`. Structured input không có timezone là không hợp lệ.
-- Không tự đặt deadline khi người dùng không cung cấp.
-
-Quy tắc khi TV2 AI/NLU chuyển câu tiếng Việt thành `deadline` (TV2 xác nhận Pending 1):
-
-| Trường hợp trong câu | Xử lý |
-|---|---|
-| Có ngày và giờ, không ghi múi giờ (vd. "17h thứ 6", "8h30 ngày 20/12") | Hiểu theo giờ Việt Nam `Asia/Ho_Chi_Minh` (`+07:00`) — múi giờ hoạt động của nhà sách |
-| Chỉ có ngày, không có giờ (vd. "trước thứ 6", "ngày 20/12", "ngày mai") | **Không tự gán giờ**; yêu cầu người dùng làm rõ (`AMBIGUOUS_DEADLINE`) |
-| Khoảng thời gian tương đối (vd. "trong 3 ngày", "2 ngày nữa") | `now + N × 24 giờ`, cùng semantics chu kỳ 24 giờ với `lead_time` |
-| Ngày/giờ không tồn tại (vd. 31/02, 25h) hoặc đã qua | Yêu cầu làm rõ (`INVALID_DEADLINE`) |
-| Ngày dạng dd/mm không có năm | Năm hiện tại; nếu ngày đó đã qua thì năm sau |
-
-`now` là thời điểm xử lý request. So sánh thời gian luôn quy về UTC.
+- Phải là datetime có timezone, ví dụ `2026-12-05T17:00:00+07:00`.
+- Nếu người dùng chỉ nêu ngày mà không nêu giờ, TV2 phải yêu cầu clarification (`AMBIGUOUS_DEADLINE`); không tự đặt giờ mặc định.
+- Nếu câu tiếng Việt có nêu giờ cụ thể nhưng không nêu timezone, TV2 diễn giải theo timezone Việt Nam `+07:00`.
+- Nếu input không đủ để xác định ngày/giờ hợp lệ, hoặc deadline đã qua, TV2 yêu cầu clarification thay vì tạo deadline suy đoán.
+- Cụm `trong N ngày` được hiểu là thời điểm hiện tại cộng `N × 24 giờ` (elapsed duration), không phải ngày lịch với giờ mặc định.
+- Ngày dạng `dd/mm` không có năm: dùng năm hiện tại; nếu ngày đó đã qua thì dùng năm tiếp theo.
 
 ### 4.4. Budget và Currency
 
-- `budget` là optional, kiểu **Integer VND** (TV2 xác nhận Pending 4); giá trị phải lớn hơn hoặc bằng 0. Không làm tròn: giá trị không nguyên là không hợp lệ.
+- `budget` là optional, kiểu **Integer VND**; giá trị phải lớn hơn hoặc bằng 0. Không làm tròn: giá trị không nguyên là không hợp lệ.
 - Omitted/null nghĩa là không đặt giới hạn Budget; `0` là ngân sách bằng 0, không phải không giới hạn.
 - Core hiện chỉ hỗ trợ `VND`; không tự chuyển đổi tiền tệ.
 - Nếu người dùng không cung cấp currency, dùng mặc định `VND`.
 - Currency không hỗ trợ hoặc không rõ ràng phải được validation/clarification, không tự diễn giải thành VND (`UNSUPPORTED_CURRENCY`).
-- Khi NLU đọc câu tiếng Việt: chỉ nhận khoản tiền có đơn vị rõ (vd. "2 triệu", "500k", "2.000.000đ"). Nhiều khoản tiền **khác nhau** trong cùng câu → không tự chọn, yêu cầu làm rõ (`AMBIGUOUS_BUDGET`). Cùng một khoản viết nhiều cách được coi là một.
+- Khi NLU đọc câu tiếng Việt: chỉ nhận khoản tiền có đơn vị rõ (vd. `2 triệu`, `500k`, `2.000.000đ`). Nhiều khoản tiền **khác nhau** trong cùng câu → không tự chọn, yêu cầu làm rõ (`AMBIGUOUS_BUDGET`). Cùng một khoản viết nhiều cách được coi là một.
 
 ### 4.5. Boolean và Constraints
 
@@ -109,6 +101,7 @@ Nếu thiếu `product` hoặc `quantity`, sai type hoặc vi phạm validation:
 - Không chuyển request chưa hợp lệ sang business processing.
 - Trả lỗi theo Error Model hiện hành, sử dụng `INVALID_REQUEST`.
 - Với Product mơ hồ, yêu cầu người dùng làm rõ; không tự chọn SKU.
+
 
 Lý do làm rõ do TV2 AI/NLU sinh ra (nội dung nghiệp vụ, không phải Error Code mới):
 
@@ -158,15 +151,10 @@ Thay đổi field, type, requiredness hoặc business semantics ảnh hưởng t
 
 ## 9. Pending Owner Confirmation
 
-Đã chốt (TV2, Owner của Structured Request; xem mục 4.3, 4.4, 6):
-
-1. ~~Quy tắc timezone khi người dùng cung cấp thời gian không có UTC offset.~~ Câu tiếng Việt: `+07:00`; chỉ có ngày thì hỏi lại; Structured input bắt buộc có timezone.
-4. ~~Precision/rounding của `budget`.~~ Integer VND, không làm tròn.
-
-Còn chờ:
-
+1. Quy tắc timezone khi người dùng cung cấp thời gian không có UTC offset.
 2. Danh sách key hợp lệ và schema chi tiết của `constraints`.
 3. Quy tắc omitted so với explicit `null` cho từng optional field.
-5. Cách biểu diễn clarification cụ thể trong response UI/API (TV1, TV3).
+4. Precision/rounding của `budget`.
+5. Cách biểu diễn clarification cụ thể trong response UI/API.
 
-Không tự điền các điểm còn chờ bằng giả định hoặc mở rộng schema khi chưa có Owner xác nhận.
+Không tự điền các điểm Pending bằng giả định hoặc mở rộng schema khi chưa có Owner xác nhận.
