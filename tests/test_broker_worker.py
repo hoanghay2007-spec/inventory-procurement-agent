@@ -504,3 +504,56 @@ async def test_worker_reconnects_after_poll_failure_and_stops_cleanly(broker, co
     await worker.run()
 
     assert attempts == 2
+
+@pytest.mark.anyio
+async def test_worker_stop_interrupts_reconnect_backoff(broker, config):
+    config = Settings(
+        agent_id="inventory-agent",
+        broker_url="https://broker.example",
+        broker_reconnect_seconds=30.0,
+    )
+    receive_started = asyncio.Event()
+
+    async def failing_receive():
+        receive_started.set()
+        raise RuntimeError("temporary broker outage")
+
+    broker.receive.side_effect = failing_receive
+    worker = BrokerWorker(broker=broker, config=config)
+    task = asyncio.create_task(worker.run())
+
+    await asyncio.wait_for(receive_started.wait(), timeout=1.0)
+    # Allow run() to enter its reconnect wait after the first failure.
+    await asyncio.sleep(0)
+
+    worker.stop()
+    await asyncio.wait_for(task, timeout=1.0)
+
+    assert broker.receive.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_worker_cancellation_during_reconnect_propagates(broker, config):
+    config = Settings(
+        agent_id="inventory-agent",
+        broker_url="https://broker.example",
+        broker_reconnect_seconds=30.0,
+    )
+    receive_started = asyncio.Event()
+
+    async def failing_receive():
+        receive_started.set()
+        raise RuntimeError("temporary broker outage")
+
+    broker.receive.side_effect = failing_receive
+    worker = BrokerWorker(broker=broker, config=config)
+    task = asyncio.create_task(worker.run())
+
+    await asyncio.wait_for(receive_started.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=1.0)
+
+    assert broker.receive.await_count == 1
