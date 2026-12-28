@@ -102,3 +102,26 @@ Suggested evidence table:
 The repository contains automated local evidence for important TV3 communication and failure-handling behaviors. This supports a **pre-cross-team implementation evaluation**, not final distributed-network acceptance.
 
 Real partner interoperability, end-to-end multi-Agent trace reconstruction and partner-offline experiments remain **BLOCKED** until two partner Agents are available. Report these as pending rather than passed.
+
+
+## 8. Additional correlation tests (PR #40 follow-up)
+
+The test suite now explicitly exercises the Direct HTTP response correlation guards:
+
+- wrong `reply_to`;
+- wrong `conversation_id`;
+- wrong `trace_id`;
+- wrong sender;
+- wrong recipient.
+
+Each case must raise `AgentProtocolError`, emit exactly one safe `agent_invocation_failed` event with the expected error category, and never emit a success event.
+
+Broker response correlation tests now cover:
+
+- sender and recipient mismatch;
+- conversation and trace mismatch;
+- unsupported message type;
+- missing response message_id;
+- rejected response completing the pending Future with `ResponseProtocolError`, not a successful result.
+
+These are deterministic unit tests. They verify protocol guards and correlation behavior but do not establish network-level trace continuity across independent deployed Agents.
