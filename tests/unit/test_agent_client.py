@@ -182,3 +182,73 @@ async def test_invoke_rejects_broker_pull_endpoint():
         )
         with pytest.raises(AgentProtocolError):
             await agent.invoke("supplier.search", {}, conversation_id="c1", trace_id="t1")
+
+
+@pytest.mark.anyio
+async def test_invoke_stops_after_two_retries_and_preserves_idempotency_key(monkeypatch):
+    attempts = []
+    sleeps = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("src.distributed.agent_client.asyncio.sleep", fake_sleep)
+
+    async def handler(request):
+        attempts.append(request.headers.get("Idempotency-Key"))
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent", external_agent_timeout=3.0),
+            client,
+        )
+        with pytest.raises(AgentUnavailableError):
+            await agent.invoke(
+                "supplier.search", {}, conversation_id="c-retry", trace_id="t-retry",
+                idempotency_key="same-key",
+            )
+
+    assert len(attempts) == 3
+    assert attempts == ["same-key", "same-key", "same-key"]
+    assert sleeps == [0.5, 1.0]
+
+
+@pytest.mark.anyio
+async def test_invoke_does_not_retry_terminal_4xx_even_with_idempotency_key():
+    attempts = 0
+
+    async def handler(request):
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(400)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(FakeRegistry([make_provider()]), Settings(agent_id="inventory-agent"), client)
+        with pytest.raises(AgentProtocolError):
+            await agent.invoke(
+                "supplier.search", {}, conversation_id="c1", trace_id="t1",
+                idempotency_key="idem-400",
+            )
+
+    assert attempts == 1
+
+
+@pytest.mark.anyio
+async def test_invoke_uses_external_agent_timeout():
+    observed_timeout = []
+
+    async def handler(request):
+        observed_timeout.append(request.extensions.get("timeout"))
+        return httpx.Response(200, json=make_response(json.loads(request.content)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent", external_agent_timeout=3.0),
+            client,
+        )
+        await agent.invoke("supplier.search", {}, conversation_id="c1", trace_id="t1")
+
+    assert observed_timeout == [{"connect": 3.0, "read": 3.0, "write": 3.0, "pool": 3.0}]
