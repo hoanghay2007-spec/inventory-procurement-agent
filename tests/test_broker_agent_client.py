@@ -67,3 +67,69 @@ async def test_invoke_discovers_sends_and_waits_for_response():
     assert sent["conversation_id"] == "conv-1"
     assert sent["trace_id"] == "trace-1"
     assert pending._pending == {}
+
+
+@pytest.mark.anyio
+async def test_invoke_includes_idempotency_key_in_payload_for_side_effect():
+    config = Settings(
+        agent_id="procurement-agent",
+        broker_url="https://broker.example",
+        request_timeout=1,
+    )
+    registry = AsyncMock()
+    registry.discover = AsyncMock(return_value=[
+        Provider(
+            agent_id="inventory-agent",
+            status="ONLINE",
+            endpoint="https://pull.invalid",
+            capabilities=("reserve_stock",),
+        )
+    ])
+    broker = AsyncMock()
+    broker.send = AsyncMock()
+    pending = PendingRequestManager(config)
+
+    async def resolve_after_send(**kwargs):
+        await pending.handle_response({
+            "message_id": "response-2",
+            "conversation_id": kwargs["conversation_id"],
+            "trace_id": kwargs["trace_id"],
+            "reply_to": kwargs["message_id"],
+            "from": "inventory-agent",
+            "to": "procurement-agent",
+            "type": "response",
+            "payload": {"reservation": {"reservation_id": "res-1"}},
+        })
+
+    broker.send.side_effect = resolve_after_send
+    client = BrokerAgentClient(registry, broker, pending, config)
+
+    await client.invoke(
+        "reserve_stock",
+        {"product_id": "SKU-1", "quantity": 1},
+        conversation_id="conv-2",
+        trace_id="trace-2",
+        idempotency_key="reserve-order-123",
+    )
+
+    assert broker.send.await_args.kwargs["payload"]["idempotency_key"] == "reserve-order-123"
+
+
+@pytest.mark.anyio
+async def test_invoke_rejects_side_effect_without_idempotency_key():
+    config = Settings(agent_id="procurement-agent", broker_url="https://broker.example")
+    registry = AsyncMock()
+    broker = AsyncMock()
+    pending = PendingRequestManager(config)
+    client = BrokerAgentClient(registry, broker, pending, config)
+
+    with pytest.raises(ValueError, match="idempotency_key is required"):
+        await client.invoke(
+            "reserve_stock",
+            {"product_id": "SKU-1", "quantity": 1},
+            conversation_id="conv-3",
+            trace_id="trace-3",
+        )
+
+    registry.discover.assert_not_awaited()
+    broker.send.assert_not_awaited()

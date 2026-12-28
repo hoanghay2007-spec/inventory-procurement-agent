@@ -6,6 +6,9 @@ from pydantic import BaseModel, Field
 class MessagePayload(BaseModel):
     capability: str = Field(min_length=1)
     input: dict[str, Any] = Field(default_factory=dict)
+    # Broker guide leaves payload contents to Agent teams. Keep the operation
+    # key inside payload; do not change the Broker transport envelope.
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class AgentRequest(BaseModel):

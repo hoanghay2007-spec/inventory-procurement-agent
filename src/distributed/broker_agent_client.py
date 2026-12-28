@@ -32,6 +32,13 @@ class BrokerAgentUnavailableError(BrokerInvocationError):
     """Registry, Broker, or remote Agent is unavailable."""
 
 
+SIDE_EFFECT_CAPABILITIES = {
+    "reserve_stock",
+    "fulfill_reservation",
+    "cancel_reservation",
+}
+
+
 class BrokerAgentClient:
     """Request-response client using Registry discovery and Broker Pull."""
 
@@ -56,6 +63,7 @@ class BrokerAgentClient:
         trace_id: str,
         timeout: float | None = None,
         target_agent_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> AgentResponse:
         # 1. Validate input.
         if not isinstance(capability, str) or not capability.strip():
@@ -63,6 +71,22 @@ class BrokerAgentClient:
 
         if not isinstance(input_data, dict):
             raise ValueError("input_data must be an object")
+
+        if idempotency_key is not None:
+            if (
+                not isinstance(idempotency_key, str)
+                or not idempotency_key.strip()
+                or len(idempotency_key.strip()) > 128
+            ):
+                raise ValueError(
+                    "idempotency_key must contain 1-128 non-whitespace characters"
+                )
+            idempotency_key = idempotency_key.strip()
+
+        if capability.strip() in SIDE_EFFECT_CAPABILITIES and idempotency_key is None:
+            raise ValueError(
+                f"idempotency_key is required for {capability.strip()}"
+            )
 
         if (
             not isinstance(conversation_id, str)
@@ -163,6 +187,11 @@ class BrokerAgentClient:
                     payload={
                         "capability": capability.strip(),
                         "input": input_data,
+                        **(
+                            {"idempotency_key": idempotency_key}
+                            if idempotency_key is not None
+                            else {}
+                        ),
                     },
                     trace_id=trace_id,
                     conversation_id=conversation_id,
