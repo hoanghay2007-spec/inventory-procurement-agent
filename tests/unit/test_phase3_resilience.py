@@ -116,3 +116,65 @@ async def test_pinned_target_unavailable_does_not_fail_over_to_another_provider(
 
 async def _providers(providers):
     return providers
+
+@pytest.mark.anyio
+async def test_registry_status_preserves_offline_state_for_diagnostics(config):
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "agent_id": "supplier-offline",
+                    "status": "OFFLINE",
+                    "last_heartbeat": "2026-12-28T10:00:00Z",
+                    "lease_expires_at": "2026-12-28T09:59:30Z",
+                },
+            )
+        )
+    )
+    registry = RegistryClient(config, http)
+    try:
+        status = await registry.get_status("supplier-offline")
+    finally:
+        await http.aclose()
+
+    assert status["agent_id"] == "supplier-offline"
+    assert status["status"] == "OFFLINE"
+
+
+@pytest.mark.anyio
+async def test_provider_timeout_after_successful_discovery_fails_without_retry_when_no_key():
+    provider = Provider(
+        agent_id="supplier-provider",
+        status="ONLINE",
+        endpoint="https://provider.test/agent",
+        capabilities=("get_supplier_offer",),
+    )
+    attempts = []
+
+    async def handler(request):
+        attempts.append(request)
+        raise httpx.ReadTimeout("provider became unreachable after discovery")
+
+    async def discover(capability):
+        return [provider]
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    ) as http:
+        agent = AgentClient(
+            registry=type("FakeRegistry", (), {"discover": discover})(),
+            config=Settings(agent_id="inventory-agent"),
+            client=http,
+        )
+        with pytest.raises(Exception) as error:
+            await agent.invoke(
+                "get_supplier_offer",
+                {"product_id": "PHY-LAB-01"},
+                conversation_id="conv-offline-after-discovery",
+                trace_id="trace-offline-after-discovery",
+            )
+
+    assert error.type.__name__ == "AgentUnavailableError"
+    assert len(attempts) == 1
+
