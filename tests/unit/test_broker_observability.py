@@ -5,7 +5,7 @@ import logging
 import httpx
 import pytest
 
-from src.distributed.broker import BrokerClient
+from src.distributed.broker import BrokerClient, BrokerError
 from src.distributed.config import Settings
 from src.common.observability import JsonFormatter
 
@@ -89,7 +89,7 @@ async def test_broker_receive_invalid_json_emits_safe_failure_log(caplog):
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         broker = BrokerClient(FakeTokenClient(), settings, client)
         with caplog.at_level(logging.WARNING, logger="inventory_agent.broker"):
-            with pytest.raises(Exception, match="invalid JSON"):
+            with pytest.raises(BrokerError, match="invalid JSON"):
                 await broker.receive(wait=1)
 
     failures = [
@@ -101,3 +101,26 @@ async def test_broker_receive_invalid_json_emits_safe_failure_log(caplog):
     assert failures[0].error == "INVALID_JSON"
     assert failures[0].outcome == "failure"
     assert failures[0].to_agent_id == "inventory-agent"
+
+
+
+@pytest.mark.anyio
+async def test_broker_receive_invalid_shape_emits_safe_failure_log(caplog):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"unexpected": "shape"})
+
+    settings = Settings(agent_id="inventory-agent", broker_url="https://broker.example")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        broker = BrokerClient(FakeTokenClient(), settings, client)
+        with caplog.at_level(logging.WARNING, logger="inventory_agent.broker"):
+            with pytest.raises(BrokerError, match="response must be a list"):
+                await broker.receive(wait=1)
+
+    failures = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "broker_operation_failed"
+    ]
+    assert len(failures) == 1
+    assert failures[0].action == "receive"
+    assert failures[0].error == "INVALID_RESPONSE_SHAPE"
+    assert failures[0].outcome == "failure"
