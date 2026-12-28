@@ -35,6 +35,8 @@ def test_settings_rejects_invalid_agent_id(agent_id):
     [
         ("request_timeout", 0),
         ("request_timeout", float("inf")),
+        ("external_agent_timeout", 0),
+        ("external_agent_timeout", float("nan")),
         ("broker_reconnect_seconds", 0),
         ("broker_reconnect_seconds", float("nan")),
         ("broker_poll_wait", 0),
