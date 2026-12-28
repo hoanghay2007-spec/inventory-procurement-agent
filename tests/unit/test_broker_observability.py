@@ -47,7 +47,7 @@ async def test_broker_send_receive_and_ack_emit_structured_operation_logs(caplog
                 reply_to="in-001",
             )
             messages = await broker.receive(wait=1)
-            await broker.ack("in-001", "success")
+            await broker.ack("in-001", "success", trace_id="trace-001")
 
     assert messages == [{"message_id": "in-001"}]
     events = [
@@ -64,6 +64,7 @@ async def test_broker_send_receive_and_ack_emit_structured_operation_logs(caplog
     assert completed[0].http_status == 202
     assert completed[1].action == "receive"
     assert completed[2].message_id == "in-001"
+    assert completed[2].trace_id == "trace-001"
     assert batches[0].message_count == 1
 
     rendered = " ".join(JsonFormatter().format(record) for record in events)
