@@ -230,5 +230,5 @@ def test_broker_redelivery_replays_tv4_idempotent_reservation() -> None:
             assert first["message_id"] != replay["message_id"]
             broker.ack.assert_has_awaits([
                 call("broker-redelivery-001", "success"),
-                unittest.mock.call("broker-redelivery-001", "success"),
+                call("broker-redelivery-001", "success"),
             ])
