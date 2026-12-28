@@ -369,8 +369,56 @@ class BrokerWorker:
                 },
             )
             if request is None:
-                # Cannot safely construct a correlated response without a valid
-                # sender and request envelope.
+                # A malformed payload can still receive a correlated terminal
+                # response when the Broker envelope identifies this Agent and
+                # supplies a trustworthy sender.
+                sender = raw.get("from")
+                if (
+                    isinstance(exc, ValidationError)
+                    and raw.get("to") == self.config.agent_id
+                    and isinstance(sender, str)
+                    and sender.strip()
+                ):
+                    conversation_id = raw.get("conversation_id")
+                    if not isinstance(conversation_id, str) or not conversation_id.strip():
+                        conversation_id = message_id
+                    details = {
+                        "validation_errors": [
+                            {
+                                "field": ".".join(str(part) for part in item.get("loc", ())),
+                                "type": item.get("type", "validation_error"),
+                            }
+                            for item in exc.errors()
+                        ]
+                    }
+                    response = AgentResponse(
+                        message_id=str(uuid4()),
+                        conversation_id=conversation_id,
+                        trace_id=trace_id,
+                        reply_to=message_id,
+                        **{"from": self.config.agent_id, "to": sender},
+                        status="ERROR",
+                        payload={
+                            "error": {
+                                "error_code": "INVALID_REQUEST",
+                                "message": "Broker request does not match the Agent Request schema.",
+                                "details": details,
+                            }
+                        },
+                    )
+                    await self.broker.send(
+                        to=sender,
+                        message_id=response.message_id,
+                        message_type="response",
+                        payload=response.model_dump(by_alias=True),
+                        trace_id=trace_id,
+                        conversation_id=conversation_id,
+                        reply_to=message_id,
+                    )
+                    await self.broker.ack(message_id, "success")
+                    return
+
+                # Without a valid sender/recipient, no safe response destination exists.
                 await self.broker.ack(message_id, "failed")
                 return
 
