@@ -1,6 +1,8 @@
 """Integration tests Pair Integration TV3 <-> TV4 qua endpoint POST /agent."""
 
+import asyncio
 import os
+from unittest.mock import AsyncMock, call
 from uuid import uuid4
 
 import pytest
@@ -9,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from src.distributed.config import settings
 from src.main import app
+from src.distributed.worker import BrokerWorker
 from tests.integration._tv4_test_utils import isolated_test_sku
 
 load_dotenv()
@@ -187,3 +190,45 @@ def test_tv4_missing_inventory_maps_to_internal_error_without_leaking_sql() -> N
             assert body["status"] == "ERROR"
             assert body["payload"]["error"]["error_code"] == "INTERNAL_ERROR"
             assert "SELECT" not in body["payload"]["error"]["message"].upper()
+
+
+def test_broker_redelivery_replays_tv4_idempotent_reservation() -> None:
+    """Lost ACK redelivery must replay TV4's stored result without a second reservation."""
+    with isolated_test_sku(on_hand=20, reserved=0) as sku:
+        with TestClient(app):
+            broker = AsyncMock()
+            broker.send = AsyncMock()
+            broker.ack = AsyncMock(side_effect=[RuntimeError("ACK unavailable"), None])
+            worker = BrokerWorker(broker=broker, config=settings)
+            message = {
+                "message_id": "broker-redelivery-001",
+                "conversation_id": "conv-redelivery-001",
+                "trace_id": "trace-redelivery-001",
+                "from": "procurement-agent",
+                "to": settings.agent_id,
+                "type": "request",
+                "payload": {
+                    "capability": "reserve_stock",
+                    "input": {"product_id": sku, "quantity": 5},
+                    "idempotency_key": f"broker-reserve-{uuid4().hex}",
+                },
+            }
+
+            asyncio.run(worker._process(message))
+            asyncio.run(worker._process(message))
+
+            assert broker.send.await_count == 2
+            first = broker.send.await_args_list[0].kwargs["payload"]
+            replay = broker.send.await_args_list[1].kwargs["payload"]
+            first_reservation = first["payload"]["reservation"]
+            replay_reservation = replay["payload"]["reservation"]
+
+            assert first_reservation["reservation_id"] == replay_reservation["reservation_id"]
+            assert first_reservation["inventory_snapshot"]["reserved"] == 5
+            assert replay_reservation["inventory_snapshot"]["reserved"] == 5
+            assert first["reply_to"] == replay["reply_to"] == "broker-redelivery-001"
+            assert first["message_id"] != replay["message_id"]
+            broker.ack.assert_has_awaits([
+                call("broker-redelivery-001", "success"),
+                unittest.mock.call("broker-redelivery-001", "success"),
+            ])
