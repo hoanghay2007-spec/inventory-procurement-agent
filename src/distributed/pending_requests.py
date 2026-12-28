@@ -153,6 +153,20 @@ class PendingRequestManager:
             )
             return
 
+        # Broker may redeliver a response after the first copy already resolved
+        # this Future. Ignore it so the first valid result remains authoritative.
+        if pending.future.done():
+            logger.warning(
+                "Duplicate Broker response ignored",
+                extra={
+                    "event": "broker_response_duplicate",
+                    "message_id": message_id,
+                    "reply_to": reply_to,
+                    "trace_id": raw.get("trace_id"),
+                },
+            )
+            return
+
         try:
             # Validate the Broker envelope.
             if raw.get("type") != "response":
