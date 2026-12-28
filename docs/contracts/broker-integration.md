@@ -446,7 +446,12 @@ Sau khi gửi Error Response thành công, Worker ACK message gốc với `statu
 
 Nếu gửi Error Response thất bại, không ACK message gốc để Broker có thể redeliver.
 
-Các lỗi hạ tầng/transient không thể tạo một response đáng tin cậy (ví dụ Broker send failure hoặc lỗi network trong lúc xử lý) không được ACK. Không retry vô hạn các terminal business/input errors bằng cách ACK `failed`.
+Với terminal malformed envelope:
+- Nếu `from` và `to` xác định được một reply route hợp lệ, gửi Error Response `INVALID_REQUEST`, sau đó ACK `success`.
+- Nếu không có reply route an toàn, ghi log và ACK `success` để loại bỏ poison message; không dùng ACK `failed` cho lỗi input vĩnh viễn vì Broker có thể redeliver.
+- Không ACK khi việc gửi Error Response thất bại hoặc gặp lỗi hạ tầng/transient.
+
+Các lỗi hạ tầng/transient không thể tạo một response đáng tin cậy (ví dụ Broker send failure hoặc lỗi network trong lúc xử lý) không được ACK. ACK `success` ở đây xác nhận message đã được xử lý hoặc loại bỏ có chủ đích ở tầng transport, không xác nhận business operation thành công.
 
 Cơ chế lưu trạng thái xử lý và replay response phải được TV3, TV4 thống nhất trước khi triển khai.
 
