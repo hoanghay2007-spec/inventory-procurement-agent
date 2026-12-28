@@ -254,13 +254,13 @@ class BrokerWorker:
                             "message_id": message_id,
                         },
                     )
-                    await self.broker.ack(message_id, "success")
+                    await self.broker.ack(message_id, "success", trace_id=trace_id)
                     return
 
                 callback_result = self.response_handler(raw)
                 if inspect.isawaitable(callback_result):
                     await callback_result
-                await self.broker.ack(message_id, "success")
+                await self.broker.ack(message_id, "success", trace_id=trace_id)
                 return
 
             if message_type != "request":
@@ -311,7 +311,7 @@ class BrokerWorker:
                 )
                 # ACK success means the transport message was handled and a
                 # terminal application response was delivered, not business success.
-                await self.broker.ack(message_id, "success")
+                await self.broker.ack(message_id, "success", trace_id=trace_id)
                 logger.warning(
                     "Broker request completed with terminal application error",
                     extra={
@@ -339,7 +339,7 @@ class BrokerWorker:
                 conversation_id=request.conversation_id,
                 reply_to=request.message_id,
             )
-            await self.broker.ack(message_id, "success")
+            await self.broker.ack(message_id, "success", trace_id=trace_id)
 
             logger.info(
                 "Broker message processed",
@@ -417,7 +417,7 @@ class BrokerWorker:
                         conversation_id=conversation_id,
                         reply_to=message_id,
                     )
-                    await self.broker.ack(message_id, "success")
+                    await self.broker.ack(message_id, "success", trace_id=trace_id)
                     return
 
                 # A terminal malformed message without a safe reply route cannot
@@ -433,7 +433,7 @@ class BrokerWorker:
                         "error": type(exc).__name__,
                     },
                 )
-                await self.broker.ack(message_id, "success")
+                await self.broker.ack(message_id, "success", trace_id=trace_id)
                 return
 
             mapped = _terminal_error(exc)
@@ -445,7 +445,7 @@ class BrokerWorker:
                 error_message,
                 error_details,
             )
-            await self.broker.ack(message_id, "success")
+            await self.broker.ack(message_id, "success", trace_id=trace_id)
 
         except asyncio.CancelledError:
             raise
