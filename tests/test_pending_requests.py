@@ -83,3 +83,25 @@ async def test_timeout_cleans_pending_request(config):
     with pytest.raises(asyncio.TimeoutError):
         await manager.wait("request-1", future, timeout=0.001)
     assert manager._pending == {}
+
+
+
+@pytest.mark.anyio
+async def test_duplicate_response_does_not_overwrite_first_result(config):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-1",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    await manager.handle_response(response(payload={"offer": "FIRST"}))
+    await manager.handle_response(
+        response(message_id="response-2", payload={"offer": "DUPLICATE"})
+    )
+
+    assert future.result().payload == {"offer": "FIRST"}
+    assert manager._pending["request-1"].future is future
+    manager.discard("request-1", future)
+    assert manager._pending == {}
