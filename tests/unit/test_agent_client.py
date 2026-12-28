@@ -121,7 +121,7 @@ async def test_invoke_timeout_without_key_is_not_retried():
 
 
 @pytest.mark.anyio
-async def test_invoke_retries_503_with_same_operation_identity_and_new_message_id():
+async def test_invoke_retries_503_with_same_operation_identity_and_new_message_id(caplog):
     attempts = []
 
     async def handler(request):
@@ -144,6 +144,19 @@ async def test_invoke_retries_503_with_same_operation_identity_and_new_message_i
     assert all(x[0]["conversation_id"] == "c-retry" for x in attempts)
     assert all(x[0]["trace_id"] == "t-retry" for x in attempts)
     assert [x[1] for x in attempts] == ["idem-retry", "idem-retry"]
+    retry_logs = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "agent_invocation_retry"
+    ]
+    assert len(retry_logs) == 1
+    assert retry_logs[0].message_id == attempts[0][0]["message_id"]
+    assert retry_logs[0].conversation_id == "c-retry"
+    assert retry_logs[0].trace_id == "t-retry"
+    assert retry_logs[0].from_agent_id == "inventory-agent"
+    assert retry_logs[0].to_agent_id == "supplier-agent"
+    assert retry_logs[0].agent_path == "inventory-agent->supplier-agent"
+    assert retry_logs[0].retry_count == 1
+    assert retry_logs[0].latency_ms >= 0
 
 
 @pytest.mark.anyio
