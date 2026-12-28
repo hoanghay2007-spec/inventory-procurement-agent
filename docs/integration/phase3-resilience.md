@@ -10,7 +10,7 @@ The agreed project scope narrows what this team may implement in the core:
 - Circuit Breaker is explicitly out of core.
 - Do not introduce a second Registry, custom heartbeat, distributed lock, multi-supplier behavior or a monitoring dashboard.
 
-Therefore TV3 implements service health/readiness semantics and client-side failure detection. Replication is documented as out of scope. Failover is limited to safe re-discovery/reselection only where an explicit target is not pinned and the capability contract allows exactly one unambiguous ONLINE provider. Do not silently switch providers for a pinned target or side-effecting request unless the same durable idempotency key is preserved and receiver-side deduplication is guaranteed.
+TV3 implements the existing service health contract and client-side failure detection. Replication and automatic provider failover are not implemented in the core. Do not silently switch providers for a pinned target or side-effecting request. Retrying the same selected provider remains bounded and requires a stable Idempotency-Key; TV4 owns receiver-side durable deduplication.
 
 ## 2. Existing implementation observed on main
 
@@ -38,9 +38,10 @@ These are code observations, not proof of runtime deployment health.
 - Registry status lookup can be used for diagnosis, but it must not be inserted as an extra mandatory network round trip before every invocation.
 - No custom heartbeat or circuit breaker.
 
-### P3.3 Safe failover boundary
+### P3.3 Safe provider selection boundary
 - A pinned `target_agent_id` must never be silently replaced.
 - If no target is pinned, the current contract rejects ambiguous multiple providers. Do not add automatic provider rotation without a team-level policy.
+- The current AgentClient does not automatically fail over to another provider after the selected provider becomes unavailable.
 - Retrying the same provider is already bounded and requires Idempotency-Key.
 - Any future provider failover for a side-effecting operation requires receiver-side durable idempotency and explicit approval of cross-provider key semantics. Otherwise fail with a clear unavailable/partial result.
 - Registry is not a proxy and cannot perform failover on behalf of the caller.
