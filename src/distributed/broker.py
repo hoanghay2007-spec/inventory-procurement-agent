@@ -304,6 +304,8 @@ class BrokerClient:
         self,
         message_id: str,
         status: str = "success",
+        *,
+        trace_id: str | None = None,
     ) -> None:
         """Acknowledge one delivered message."""
 
@@ -320,4 +322,5 @@ class BrokerClient:
                 "agent_id": self.config.agent_id,
                 "status": status,
             },
+            trace_id=trace_id,
         )
