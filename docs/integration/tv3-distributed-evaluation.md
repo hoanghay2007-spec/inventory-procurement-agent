@@ -125,3 +125,14 @@ Broker response correlation tests now cover:
 - rejected response completing the pending Future with `ResponseProtocolError`, not a successful result.
 
 These are deterministic unit tests. They verify protocol guards and correlation behavior but do not establish network-level trace continuity across independent deployed Agents.
+
+
+## 9. Broker response ACK fault-injection tests (PR #40 follow-up)
+
+Additional worker tests cover the response-consumer boundary:
+
+- If the response handler raises a transient exception, the worker does not ACK the Broker message. This leaves the message eligible for Broker redelivery.
+- If the response handler completes successfully, ACK is invoked only after the handler has finished processing.
+- The ACK call carries the original message Trace ID.
+
+These tests use AsyncMock and deterministic scheduling. They validate ACK ordering and failure semantics, not the Broker service's actual redelivery timing or delivery guarantees.
