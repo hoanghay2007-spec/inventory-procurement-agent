@@ -24,7 +24,7 @@ async def test_response_without_handler_is_acknowledged_as_terminal_discard():
         "payload": {},
     })
 
-    broker.ack.assert_awaited_once_with("response-1", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("response-1", "success", trace_id="trace-1")
 
 
 @pytest.mark.anyio
@@ -47,4 +47,4 @@ async def test_response_handler_success_is_acknowledged():
     await worker._process(raw)
 
     handler.assert_awaited_once_with(raw)
-    broker.ack.assert_awaited_once_with("response-2", "success", trace_id=broker.ack.await_args.kwargs["trace_id"])
+    broker.ack.assert_awaited_once_with("response-2", "success", trace_id="trace-2")
