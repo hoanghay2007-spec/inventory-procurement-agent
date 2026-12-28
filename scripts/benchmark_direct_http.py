@@ -1,4 +1,4 @@
-""""Controlled Direct HTTP client benchmark using httpx.MockTransport.
+"""Controlled Direct HTTP client benchmark using httpx.MockTransport.
 
 This measures local client/protocol overhead only. It is NOT a network, Registry,
 remote Agent, Broker, or production latency benchmark.
