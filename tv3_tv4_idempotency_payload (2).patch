@@ -1,0 +1,284 @@
+--- a/src/common/schemas.py
++++ b/src/common/schemas.py
+@@ -6,6 +6,9 @@
+ class MessagePayload(BaseModel):
+     capability: str = Field(min_length=1)
+     input: dict[str, Any] = Field(default_factory=dict)
++    # Broker guide leaves payload contents to Agent teams. Keep the operation
++    # key inside payload; do not change the Broker transport envelope.
++    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
+ 
+ 
+ class AgentRequest(BaseModel):
+--- a/src/distributed/worker.py
++++ b/src/distributed/worker.py
+@@ -220,11 +220,14 @@
+                     "Message addressed to another Agent"
+                 )
+ 
+-            # Reuse the same business dispatcher as Direct HTTP.
++            # Broker guide defines the envelope but leaves payload fields to
++            # Agent teams. Carry the business operation key in payload, without
++            # changing the shared Broker transport envelope.
+             result = await asyncio.to_thread(
+                 handle_request,
+                 request.payload.capability,
+                 request.payload.input,
++                idempotency_key=request.payload.idempotency_key,
+             )
+ 
+             response = AgentResponse(
+--- a/src/distributed/broker_agent_client.py
++++ b/src/distributed/broker_agent_client.py
+@@ -30,6 +30,13 @@
+ 
+ class BrokerAgentUnavailableError(BrokerInvocationError):
+     """Registry, Broker, or remote Agent is unavailable."""
++
++
++SIDE_EFFECT_CAPABILITIES = {
++    "reserve_stock",
++    "fulfill_reservation",
++    "cancel_reservation",
++}
+ 
+ 
+ class BrokerAgentClient:
+@@ -56,6 +63,7 @@
+         trace_id: str,
+         timeout: float | None = None,
+         target_agent_id: str | None = None,
++        idempotency_key: str | None = None,
+     ) -> AgentResponse:
+         # 1. Validate input.
+         if not isinstance(capability, str) or not capability.strip():
+@@ -63,6 +71,22 @@
+ 
+         if not isinstance(input_data, dict):
+             raise ValueError("input_data must be an object")
++
++        if idempotency_key is not None:
++            if (
++                not isinstance(idempotency_key, str)
++                or not idempotency_key.strip()
++                or len(idempotency_key.strip()) > 128
++            ):
++                raise ValueError(
++                    "idempotency_key must contain 1-128 non-whitespace characters"
++                )
++            idempotency_key = idempotency_key.strip()
++
++        if capability.strip() in SIDE_EFFECT_CAPABILITIES and idempotency_key is None:
++            raise ValueError(
++                f"idempotency_key is required for {capability.strip()}"
++            )
+ 
+         if (
+             not isinstance(conversation_id, str)
+@@ -163,6 +187,11 @@
+                     payload={
+                         "capability": capability.strip(),
+                         "input": input_data,
++                        **(
++                            {"idempotency_key": idempotency_key}
++                            if idempotency_key is not None
++                            else {}
++                        ),
+                     },
+                     trace_id=trace_id,
+                     conversation_id=conversation_id,
+--- a/tests/test_broker_worker.py
++++ b/tests/test_broker_worker.py
+@@ -56,7 +56,7 @@
+     await worker._process(request_message())
+ 
+     handler.assert_called_once_with(
+-        "search_product", {"sku": "SKU-001"}
++        "search_product", {"sku": "SKU-001"}, idempotency_key=None
+     )
+     broker.send.assert_awaited_once()
+     send_args = broker.send.await_args.kwargs
+@@ -133,7 +133,7 @@
+     monkeypatch.setattr(
+         worker_module,
+         "handle_request",
+-        lambda capability, data: {"result": "MOCK"},
++        lambda capability, data, *, idempotency_key=None: {"result": "MOCK"},
+     )
+     broker.send.side_effect = RuntimeError("temporary broker failure")
+ 
+@@ -211,7 +211,7 @@
+ async def test_handler_failure_is_failed_acked(
+     broker, config, monkeypatch
+ ):
+-    def failing_handler(capability, data):
++    def failing_handler(capability, data, *, idempotency_key=None):
+         raise ValueError("unsupported capability")
+ 
+     monkeypatch.setattr(
+@@ -232,7 +232,7 @@
+     monkeypatch.setattr(
+         worker_module,
+         "handle_request",
+-        lambda capability, data: {"result": "MOCK"},
++        lambda capability, data, *, idempotency_key=None: {"result": "MOCK"},
+     )
+     broker.ack.side_effect = RuntimeError("ACK unavailable")
+ 
+@@ -241,3 +241,57 @@
+ 
+     broker.send.assert_awaited_once()
+     broker.ack.assert_awaited_once_with("msg-001", "success")
++
++
++@pytest.mark.anyio
++async def test_broker_side_effect_without_payload_key_is_rejected(
++    broker, config, monkeypatch
++):
++    """Side effects without a business key fail closed."""
++    from src.common.handler import RequestDispatcher
++    from src.reservation.handlers import handle_reserve_stock
++
++    dispatcher = RequestDispatcher()
++    dispatcher.register("reserve_stock", handle_reserve_stock)
++    monkeypatch.setattr(worker_module, "handle_request", dispatcher.dispatch)
++
++    worker = BrokerWorker(broker=broker, config=config)
++    await worker._process(
++        request_message(
++            payload={
++                "capability": "reserve_stock",
++                "input": {"product_id": "SKU-001", "quantity": 1},
++            }
++        )
++    )
++
++    # Handler validates the missing key before opening a DB session.
++    broker.send.assert_not_awaited()
++    broker.ack.assert_awaited_once_with("msg-001", "failed")
++
++
++@pytest.mark.anyio
++async def test_broker_side_effect_passes_payload_key_to_dispatcher(
++    broker, config, monkeypatch
++):
++    handler = Mock(return_value={"reservation_id": "res-001"})
++    monkeypatch.setattr(worker_module, "handle_request", handler)
++    worker = BrokerWorker(broker=broker, config=config)
++
++    await worker._process(
++        request_message(
++            payload={
++                "capability": "reserve_stock",
++                "input": {"product_id": "SKU-001", "quantity": 1},
++                "idempotency_key": "reserve-order-123",
++            }
++        )
++    )
++
++    handler.assert_called_once_with(
++        "reserve_stock",
++        {"product_id": "SKU-001", "quantity": 1},
++        idempotency_key="reserve-order-123",
++    )
++    broker.send.assert_awaited_once()
++    broker.ack.assert_awaited_once_with("msg-001", "success")
+--- a/tests/test_broker_agent_client.py
++++ b/tests/test_broker_agent_client.py
+@@ -67,3 +67,69 @@
+     assert sent["conversation_id"] == "conv-1"
+     assert sent["trace_id"] == "trace-1"
+     assert pending._pending == {}
++
++
++@pytest.mark.anyio
++async def test_invoke_includes_idempotency_key_in_payload_for_side_effect():
++    config = Settings(
++        agent_id="procurement-agent",
++        broker_url="https://broker.example",
++        request_timeout=1,
++    )
++    registry = AsyncMock()
++    registry.discover = AsyncMock(return_value=[
++        Provider(
++            agent_id="inventory-agent",
++            status="ONLINE",
++            endpoint="https://pull.invalid",
++            capabilities=("reserve_stock",),
++        )
++    ])
++    broker = AsyncMock()
++    broker.send = AsyncMock()
++    pending = PendingRequestManager(config)
++
++    async def resolve_after_send(**kwargs):
++        await pending.handle_response({
++            "message_id": "response-2",
++            "conversation_id": kwargs["conversation_id"],
++            "trace_id": kwargs["trace_id"],
++            "reply_to": kwargs["message_id"],
++            "from": "inventory-agent",
++            "to": "procurement-agent",
++            "type": "response",
++            "payload": {"reservation": {"reservation_id": "res-1"}},
++        })
++
++    broker.send.side_effect = resolve_after_send
++    client = BrokerAgentClient(registry, broker, pending, config)
++
++    await client.invoke(
++        "reserve_stock",
++        {"product_id": "SKU-1", "quantity": 1},
++        conversation_id="conv-2",
++        trace_id="trace-2",
++        idempotency_key="reserve-order-123",
++    )
++
++    assert broker.send.await_args.kwargs["payload"]["idempotency_key"] == "reserve-order-123"
++
++
++@pytest.mark.anyio
++async def test_invoke_rejects_side_effect_without_idempotency_key():
++    config = Settings(agent_id="procurement-agent", broker_url="https://broker.example")
++    registry = AsyncMock()
++    broker = AsyncMock()
++    pending = PendingRequestManager(config)
++    client = BrokerAgentClient(registry, broker, pending, config)
++
++    with pytest.raises(ValueError, match="idempotency_key is required"):
++        await client.invoke(
++            "reserve_stock",
++            {"product_id": "SKU-1", "quantity": 1},
++            conversation_id="conv-3",
++            trace_id="trace-3",
++        )
++
++    registry.discover.assert_not_awaited()
++    broker.send.assert_not_awaited()
+--- a/docs/contracts/idempotency.md
++++ b/docs/contracts/idempotency.md
+@@ -57,11 +57,19 @@
+ 
+ ### 3.2. Broker Message
+ 
+-Đối với Broker communication, Idempotency-Key phải được truyền qua metadata hoặc payload theo contract tích hợp.
+-
+-Không mặc định `message_id` là `Idempotency-Key`.
+-
+-Cách biểu diễn key trong Broker Transport Message cần được TV3 xác nhận với Broker Infra trước khi triển khai.
++Đối với Broker communication, truyền `idempotency_key` bên trong `payload` nghiệp vụ:
++
++```json
++{
++  "capability": "reserve_stock",
++  "input": {"product_id": "P001", "quantity": 2},
++  "idempotency_key": "reserve-order-001"
++}
++```
++
++Lựa chọn này tuân theo Broker guide: Broker envelope có các trường transport cố định (`message_id`, `timestamp`, `from`, `to`, `type`, `payload`), còn nội dung `payload` do các Agent teams tự thống nhất. Không bổ sung trường mới vào Broker envelope hoặc HTTP transport header.
++
++Không mặc định `message_id` là `Idempotency-Key`. Sender phải giữ nguyên `idempotency_key` khi retry cùng business operation; Receiver chuyển key từ `payload` xuống business handler.
+ 
+ ### 3.3. Key Rules
+ 

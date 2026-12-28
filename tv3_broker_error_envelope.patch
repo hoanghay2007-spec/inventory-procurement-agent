@@ -1,0 +1,366 @@
+--- a/src/distributed/worker.py
++++ b/src/distributed/worker.py
+@@ -14,10 +14,60 @@
+ from src.common.schemas import AgentRequest, AgentResponse
+ from src.distributed.broker import BrokerClient
+ from src.distributed.config import Settings, settings
++from src.inventory.service import (
++    InventoryDataIntegrityError,
++    ProductNotFoundError as InventoryProductNotFoundError,
++)
++from src.reservation.exceptions import (
++    IdempotencyConflictError,
++    InsufficientStockError,
++    InvalidReservationStateError,
++    ProductNotFoundError as ReservationProductNotFoundError,
++    ReservationExpiredError,
++    ReservationNotFoundError,
++)
+ 
+ 
+ logger = configure_logging(settings.log_level)
+ 
++
++def _business_error_payload(
++    exc: Exception,
++) -> tuple[str, str, dict[str, Any]] | None:
++    """Map terminal domain/input errors to the shared Agent Error Envelope."""
++    if isinstance(
++        exc,
++        (InventoryProductNotFoundError, ReservationProductNotFoundError),
++    ):
++        details = getattr(exc, "details", None) or {
++            "product_id": getattr(exc, "product_id", None)
++        }
++        safe_details = {
++            key: value for key, value in details.items() if value is not None
++        }
++        return "PRODUCT_NOT_FOUND", str(exc), safe_details
++    if isinstance(exc, ReservationNotFoundError):
++        return "RESERVATION_NOT_FOUND", str(exc), exc.details
++    if isinstance(
++        exc,
++        (
++            InsufficientStockError,
++            InvalidReservationStateError,
++            ReservationExpiredError,
++            IdempotencyConflictError,
++        ),
++    ):
++        return exc.error_code, str(exc), exc.details
++    if isinstance(exc, InventoryDataIntegrityError):
++        return (
++            "INTERNAL_ERROR",
++            "An internal data consistency error occurred while processing the request.",
++            {},
++        )
++    if isinstance(exc, ValueError):
++        return "INVALID_REQUEST", "Unsupported capability or invalid input.", {}
++    return None
++
+ ResponseHandler = Callable[
+     [dict[str, Any]],
+     Awaitable[None] | None,
+@@ -223,12 +273,38 @@
+             # Broker guide defines the envelope but leaves payload fields to
+             # Agent teams. Carry the business operation key in payload, without
+             # changing the shared Broker transport envelope.
+-            result = await asyncio.to_thread(
+-                handle_request,
+-                request.payload.capability,
+-                request.payload.input,
+-                idempotency_key=request.payload.idempotency_key,
+-            )
++            try:
++                result = await asyncio.to_thread(
++                    handle_request,
++                    request.payload.capability,
++                    request.payload.input,
++                    idempotency_key=request.payload.idempotency_key,
++                )
++                response_status = "SUCCESS"
++                response_payload = result
++            except Exception as exc:
++                mapped = _business_error_payload(exc)
++                if mapped is None:
++                    raise
++                error_code, error_message, error_details = mapped
++                response_status = "ERROR"
++                error_obj: dict[str, Any] = {
++                    "error_code": error_code,
++                    "message": error_message,
++                }
++                if error_details:
++                    error_obj["details"] = error_details
++                response_payload = {"error": error_obj}
++                logger.warning(
++                    "Broker request completed with application error",
++                    extra={
++                        "event": "broker_business_error",
++                        "trace_id": request.trace_id,
++                        "message_id": request.message_id,
++                        "operation": request.payload.capability,
++                        "error": error_code,
++                    },
++                )
+ 
+             response = AgentResponse(
+                 message_id=str(uuid4()),
+@@ -239,8 +315,8 @@
+                     "from": self.config.agent_id,
+                     "to": request.from_,
+                 },
+-                status="SUCCESS",
+-                payload=result,
++                status=response_status,
++                payload=response_payload,
+             )
+ 
+             # Send response before acknowledging the original request.
+@@ -275,7 +351,12 @@
+                     "agent_path": (
+                         f"{request.from_}->{self.config.agent_id}"
+                     ),
+-                    "status": "SUCCESS",
++                    "status": response_status,
++                    "error": (
++                        response_payload.get("error", {}).get("code")
++                        if response_status == "ERROR"
++                        else None
++                    ),
+                 },
+             )
+ 
+--- a/src/api/routes.py
++++ b/src/api/routes.py
+@@ -37,7 +37,7 @@
+     details: dict[str, Any] | None = None,
+ ) -> JSONResponse:
+     """Build the agreed Agent Response Envelope for application errors."""
+-    error_obj: dict[str, Any] = {"code": error_code, "message": message}
++    error_obj: dict[str, Any] = {"error_code": error_code, "message": message}
+     if details:
+         error_obj["details"] = details
+ 
+--- a/tests/test_broker_worker.py
++++ b/tests/test_broker_worker.py
+@@ -98,8 +98,11 @@
+         )
+     )
+ 
+-    broker.send.assert_not_awaited()
+-    broker.ack.assert_awaited_once_with("msg-001", "failed")
++    broker.send.assert_awaited_once()
++    response = broker.send.await_args.kwargs["payload"]
++    assert response["status"] == "ERROR"
++    assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
++    broker.ack.assert_awaited_once_with("msg-001", "success")
+ 
+ 
+ @pytest.mark.anyio
+@@ -208,21 +211,72 @@
+ 
+ 
+ @pytest.mark.anyio
+-async def test_handler_failure_is_failed_acked(
++async def test_unexpected_handler_failure_is_not_acked_for_redelivery(
+     broker, config, monkeypatch
+ ):
+     def failing_handler(capability, data, *, idempotency_key=None):
+-        raise ValueError("unsupported capability")
++        raise RuntimeError("temporary database outage")
+ 
+-    monkeypatch.setattr(
+-        worker_module, "handle_request", failing_handler
+-    )
++    monkeypatch.setattr(worker_module, "handle_request", failing_handler)
+     worker = BrokerWorker(broker=broker, config=config)
+ 
+     await worker._process(request_message())
+ 
+     broker.send.assert_not_awaited()
+-    broker.ack.assert_awaited_once_with("msg-001", "failed")
++    broker.ack.assert_not_awaited()
++
++
++@pytest.mark.anyio
++async def test_value_error_returns_invalid_request_error_envelope_and_acks(
++    broker, config, monkeypatch
++):
++    def failing_handler(capability, data, *, idempotency_key=None):
++        raise ValueError("internal validation detail")
++
++    monkeypatch.setattr(worker_module, "handle_request", failing_handler)
++    worker = BrokerWorker(broker=broker, config=config)
++
++    await worker._process(request_message())
++
++    broker.send.assert_awaited_once()
++    response = broker.send.await_args.kwargs["payload"]
++    assert response["status"] == "ERROR"
++    assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
++    assert response["payload"]["error"]["message"] == (
++        "Unsupported capability or invalid input."
++    )
++    broker.ack.assert_awaited_once_with("msg-001", "success")
++
++
++@pytest.mark.anyio
++async def test_insufficient_stock_returns_business_error_not_retry(
++    broker, config, monkeypatch
++):
++    from src.reservation.exceptions import InsufficientStockError
++
++    def failing_handler(capability, data, *, idempotency_key=None):
++        raise InsufficientStockError("SKU-1", 5, 2)
++
++    monkeypatch.setattr(worker_module, "handle_request", failing_handler)
++    worker = BrokerWorker(broker=broker, config=config)
++
++    await worker._process(request_message())
++
++    response = broker.send.await_args.kwargs["payload"]
++    assert response["status"] == "ERROR"
++    assert response["conversation_id"] == "conv-001"
++    assert response["trace_id"] == "trace-001"
++    assert response["reply_to"] == "msg-001"
++    assert response["from"] == "inventory-agent"
++    assert response["to"] == "procurement-agent"
++    assert response["payload"]["error"]["error_code"] == "INSUFFICIENT_STOCK"
++    assert response["payload"]["error"]["details"] == {
++        "product_id": "SKU-1",
++        "requested_quantity": 5,
++        "available": 2,
++        "shortage": 3,
++    }
++    broker.ack.assert_awaited_once_with("msg-001", "success")
+ 
+ 
+ @pytest.mark.anyio
+@@ -266,8 +320,12 @@
+     )
+ 
+     # Handler validates the missing key before opening a DB session.
+-    broker.send.assert_not_awaited()
+-    broker.ack.assert_awaited_once_with("msg-001", "failed")
++    # This is a terminal application error, so return ERROR and ACK success.
++    broker.send.assert_awaited_once()
++    response = broker.send.await_args.kwargs["payload"]
++    assert response["status"] == "ERROR"
++    assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
++    broker.ack.assert_awaited_once_with("msg-001", "success")
+ 
+ 
+ @pytest.mark.anyio
+--- a/tests/integration/test_tv4_api_integration.py
++++ b/tests/integration/test_tv4_api_integration.py
+@@ -61,7 +61,7 @@
+             )
+             assert r_404.status_code == 404
+             assert r_404.json()["status"] == "ERROR"
+-            assert r_404.json()["payload"]["error"]["code"] == "PRODUCT_NOT_FOUND"
++            assert r_404.json()["payload"]["error"]["error_code"] == "PRODUCT_NOT_FOUND"
+ 
+             # Reservation ProductNotFoundError exposes details, not product_id.
+             # The API adapter must preserve the agreed 404 envelope without raising
+@@ -73,7 +73,7 @@
+             )
+             assert r_reserve_404.status_code == 404
+             assert r_reserve_404.json()["status"] == "ERROR"
+-            assert r_reserve_404.json()["payload"]["error"]["code"] == "PRODUCT_NOT_FOUND"
++            assert r_reserve_404.json()["payload"]["error"]["error_code"] == "PRODUCT_NOT_FOUND"
+ 
+ 
+ def test_tv4_reserve_replay_conflict_fulfill_and_cancel_via_agent_api() -> None:
+@@ -86,7 +86,7 @@
+                 json=_envelope("reserve_stock", {"product": sku, "quantity": 5}),
+             )
+             assert r_no_key.status_code == 400
+-            assert r_no_key.json()["payload"]["error"]["code"] == "INVALID_REQUEST"
++            assert r_no_key.json()["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+ 
+             # 2. Reserve thành công + Replay cùng key -> cùng reservation_id, không trừ 2 lần
+             key_res = f"api-res-{uuid4().hex}"
+@@ -121,7 +121,7 @@
+                 ),
+             )
+             assert r1_ttl_conflict.status_code == 409
+-            assert r1_ttl_conflict.json()["payload"]["error"]["code"] == "IDEMPOTENCY_CONFLICT"
++            assert r1_ttl_conflict.json()["payload"]["error"]["error_code"] == "IDEMPOTENCY_CONFLICT"
+ 
+             # 4. Fulfill -> 200 FULFILLED (on_hand giảm từ 20 -> 15, reserved về 0)
+             r_ful = client.post(
+@@ -142,7 +142,7 @@
+                 json=_envelope("fulfill_reservation", {"reservation_id": res1["reservation_id"]}),
+             )
+             assert r_double.status_code == 409
+-            assert r_double.json()["payload"]["error"]["code"] == "INVALID_RESERVATION_STATE"
++            assert r_double.json()["payload"]["error"]["error_code"] == "INVALID_RESERVATION_STATE"
+ 
+             # 6. Reserve mới rồi Cancel -> 200 CANCELLED (on_hand giữ nguyên 15, reserved về 0)
+             r2 = client.post(
+@@ -171,7 +171,7 @@
+                 json=_envelope("reserve_stock", {"product": sku, "quantity": 99}),
+             )
+             assert r_short.status_code == 409
+-            assert r_short.json()["payload"]["error"]["code"] == "INSUFFICIENT_STOCK"
++            assert r_short.json()["payload"]["error"]["error_code"] == "INSUFFICIENT_STOCK"
+ 
+ 
+ def test_tv4_missing_inventory_maps_to_internal_error_without_leaking_sql() -> None:
+@@ -185,5 +185,5 @@
+             assert r.status_code == 500
+             body = r.json()
+             assert body["status"] == "ERROR"
+-            assert body["payload"]["error"]["code"] == "INTERNAL_ERROR"
++            assert body["payload"]["error"]["error_code"] == "INTERNAL_ERROR"
+             assert "SELECT" not in body["payload"]["error"]["message"].upper()
+\ No newline at end of file
+--- a/tests/integration/test_agent_api.py
++++ b/tests/integration/test_agent_api.py
+@@ -1,4 +1,4 @@
+-﻿
++
+ from fastapi.testclient import TestClient
+ 
+ from src.main import app
+@@ -84,7 +84,7 @@
+     assert body["status"] == "ERROR"
+     assert body["trace_id"] == "trace-001"
+     assert body["reply_to"] == "msg-001"
+-    assert body["payload"]["error"]["code"] == "INVALID_REQUEST"
++    assert body["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+ 
+ 
+ def test_wrong_destination_returns_error_envelope():
+@@ -98,7 +98,7 @@
+     body = response.json()
+ 
+     assert body["status"] == "ERROR"
+-    assert body["payload"]["error"]["code"] == "INVALID_REQUEST"
++    assert body["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+ 
+ 
+ def test_missing_trace_id_returns_validation_error():
+@@ -159,4 +159,4 @@
+     assert body["trace_id"] == "trace-500"
+     assert response.headers["X-Trace-Id"] == "trace-500"
+     assert body["reply_to"] == "msg-500"
+-    assert body["payload"]["error"]["code"] == "INTERNAL_ERROR"
++    assert body["payload"]["error"]["error_code"] == "INTERNAL_ERROR"
+--- a/docs/contracts/broker-integration.md
++++ b/docs/contracts/broker-integration.md
+@@ -412,6 +412,13 @@
+ 
+ Nếu bước gửi response thất bại, không được ACK message gốc như thể workflow đã hoàn tất.
+ 
++Phân biệt kết quả nghiệp vụ và ACK transport:
++
++- `status = ERROR` trong response biểu thị request đã được xử lý nhưng kết thúc bằng lỗi nghiệp vụ hoặc lỗi input có tính terminal.
++- Sau khi gửi thành công response `ERROR`, Worker ACK message gốc với `status = success`. Giá trị ACK này chỉ xác nhận message đã được xử lý, không có nghĩa business operation thành công.
++- Với lỗi hạ tầng/tạm thời chưa thể tạo response đáng tin cậy, Worker không ACK để Broker có thể redeliver theo policy.
++- Không retry vô hạn các lỗi nghiệp vụ terminal như `PRODUCT_NOT_FOUND`, `INSUFFICIENT_STOCK`, `INVALID_RESERVATION_STATE` hoặc `IDEMPOTENCY_CONFLICT`.
++
+ ### 7.2. Duplicate Delivery
+ 
+ Nếu ACK thất bại sau khi response đã được gửi thành công, Broker có thể giao lại message gốc.

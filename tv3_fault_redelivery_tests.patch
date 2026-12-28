@@ -1,0 +1,95 @@
+--- a/docs/contracts/broker-integration.md
++++ b/docs/contracts/broker-integration.md
+@@ -558,4 +558,12 @@
+ 6. Broker URL và cấu hình môi trường thực tế.
+ 7. Cách phối hợp Message ID với Idempotency-Key khi retry.
+ 
+-Các điểm chưa xác nhận không được tự ý biến thành yêu cầu bắt buộc của Broker API.
+\ No newline at end of file
++Các điểm chưa xác nhận không được tự ý biến thành yêu cầu bắt buộc của Broker API.
++
++### 7.1. Redelivery khi gửi response hoặc ACK thất bại
++
++- Nếu xử lý nghiệp vụ xong nhưng gửi response thất bại, Worker không ACK request gốc. Broker có thể redeliver request.
++- Nếu gửi response thành công nhưng ACK thất bại, Broker có thể redeliver request và Worker có thể gửi response lần thứ hai. Đây là hệ quả của xử lý at-least-once, không thể loại bỏ chỉ bằng thứ tự `send`/`ack`.
++- Với capability có side effect, sender phải gửi lại cùng `payload.idempotency_key` trên mọi lần retry. TV4 chịu trách nhiệm bảo đảm side effect chỉ được áp dụng một lần bằng persistent idempotency.
++- Response của mỗi lần gửi có thể có `message_id` khác nhau; bên nhận dùng `reply_to` cùng `conversation_id`/`trace_id` để nhận diện cùng request gốc và xử lý response trùng an toàn.
++- Không được ACK request gốc trước khi response được Broker tiếp nhận thành công.
+--- a/tests/test_broker_worker.py
++++ b/tests/test_broker_worker.py
+@@ -353,3 +353,75 @@
+     )
+     broker.send.assert_awaited_once()
+     broker.ack.assert_awaited_once_with("msg-001", "success")
++
++
++@pytest.mark.anyio
++async def test_send_failure_redelivery_reuses_business_idempotency_key(
++    broker, config, monkeypatch
++):
++    """A failed response send leaves the request retryable with the same key."""
++    handler = Mock(return_value={"reservation_id": "res-001"})
++    monkeypatch.setattr(worker_module, "handle_request", handler)
++    broker.send.side_effect = [RuntimeError("Broker unavailable"), None]
++    worker = BrokerWorker(broker=broker, config=config)
++    message = request_message(
++        payload={
++            "capability": "reserve_stock",
++            "input": {"product_id": "SKU-001", "quantity": 2},
++            "idempotency_key": "reserve-order-123",
++        }
++    )
++
++    await worker._process(message)
++    broker.ack.assert_not_awaited()
++
++    # Broker redelivery: the same business operation key must be propagated.
++    await worker._process(message)
++
++    assert handler.call_count == 2
++    assert [call.kwargs["idempotency_key"] for call in handler.call_args_list] == [
++        "reserve-order-123",
++        "reserve-order-123",
++    ]
++    assert broker.send.await_count == 2
++    broker.ack.assert_awaited_once_with("msg-001", "success")
++
++
++@pytest.mark.anyio
++async def test_ack_failure_redelivery_may_resend_response_but_reuses_key(
++    broker, config, monkeypatch
++):
++    """ACK loss can duplicate transport responses; domain idempotency is required."""
++    handler = Mock(return_value={"reservation_id": "res-001"})
++    monkeypatch.setattr(worker_module, "handle_request", handler)
++    broker.ack.side_effect = [RuntimeError("ACK unavailable"), None]
++    worker = BrokerWorker(broker=broker, config=config)
++    message = request_message(
++        payload={
++            "capability": "reserve_stock",
++            "input": {"product_id": "SKU-001", "quantity": 2},
++            "idempotency_key": "reserve-order-123",
++        }
++    )
++
++    # First attempt sends the response, but ACK fails.
++    await worker._process(message)
++    assert broker.send.await_count == 1
++    assert broker.ack.await_count == 1
++
++    # Redelivery may execute the handler and send a second response.
++    await worker._process(message)
++
++    assert handler.call_count == 2
++    assert [call.kwargs["idempotency_key"] for call in handler.call_args_list] == [
++        "reserve-order-123",
++        "reserve-order-123",
++    ]
++    assert broker.send.await_count == 2
++    assert broker.ack.await_count == 2
++    first_response = broker.send.await_args_list[0].kwargs["payload"]
++    second_response = broker.send.await_args_list[1].kwargs["payload"]
++    assert first_response["reply_to"] == second_response["reply_to"] == "msg-001"
++    assert first_response["trace_id"] == second_response["trace_id"] == "trace-001"
++    # Response message IDs are per-send; receivers must correlate by reply_to.
++    assert first_response["message_id"] != second_response["message_id"]
