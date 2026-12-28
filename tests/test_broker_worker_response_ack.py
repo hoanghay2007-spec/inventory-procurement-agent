@@ -107,3 +107,35 @@ async def test_response_handler_success_acks_only_after_handler_finishes():
     broker.ack.assert_awaited_once_with(
         "response-order-1", "success", trace_id="trace-order-1"
     )
+
+
+@pytest.mark.anyio
+async def test_response_ack_failure_causes_handler_replay_on_redelivery():
+    broker = AsyncMock()
+    handler = AsyncMock()
+    broker.ack.side_effect = [RuntimeError("ACK unavailable"), None]
+    worker = BrokerWorker(
+        broker,
+        Settings(agent_id="inventory-agent", broker_url="https://broker.example"),
+        response_handler=handler,
+    )
+    raw = {
+        "message_id": "response-redelivery-1",
+        "type": "response",
+        "trace_id": "trace-redelivery-1",
+        "conversation_id": "conversation-redelivery-1",
+        "reply_to": "request-redelivery-1",
+        "payload": {"result": "value"},
+    }
+
+    # The first handler succeeds but ACK fails. Broker may redeliver the same
+    # transport message; the consumer must tolerate replay.
+    await worker._process(raw)
+    await worker._process(raw)
+
+    assert handler.await_count == 2
+    handler.assert_awaited_with(raw)
+    assert broker.ack.await_count == 2
+    broker.ack.assert_any_await(
+        "response-redelivery-1", "success", trace_id="trace-redelivery-1"
+    )
