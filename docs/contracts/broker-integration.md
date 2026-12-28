@@ -438,6 +438,16 @@ Nếu ACK thất bại:
 - Dựa vào Idempotency để tránh side effect trùng.
 - Khi nhận lại message đã xử lý, cần khôi phục/replay response theo chính sách đã thống nhất.
 
+### 7.4. Terminal Application Errors
+
+Các lỗi request/business đã được phân loại là terminal phải được biểu diễn thành Shared Response Envelope với `status = ERROR` và `payload.error.error_code` theo `error-model.md`.
+
+Sau khi gửi Error Response thành công, Worker ACK message gốc với `status = success`. ACK success ở đây chỉ xác nhận message transport đã được xử lý và Error Response đã được gửi; nó **không** có nghĩa business operation thành công.
+
+Nếu gửi Error Response thất bại, không ACK message gốc để Broker có thể redeliver.
+
+Các lỗi hạ tầng/transient không thể tạo một response đáng tin cậy (ví dụ Broker send failure hoặc lỗi network trong lúc xử lý) không được ACK. Không retry vô hạn các terminal business/input errors bằng cách ACK `failed`.
+
 Cơ chế lưu trạng thái xử lý và replay response phải được TV3, TV4 thống nhất trước khi triển khai.
 
 ## 8. Retry và Failure Handling
