@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from uuid import uuid4
 from time import perf_counter
+from uuid import uuid4
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -222,7 +222,7 @@ class AgentClient:
                     and status in self.RETRYABLE_HTTP_STATUSES
                     and attempt < self.MAX_RETRIES
                 ):
-self._log_retry(
+                    self._log_retry(
                         agent_id=provider.agent_id,
                         caller_agent_id=self.config.agent_id,
                         capability=capability.strip(),
@@ -244,7 +244,7 @@ self._log_retry(
                 ) from exc
             except httpx.RequestError as exc:
                 if retry_enabled and attempt < self.MAX_RETRIES:
-self._log_retry(
+                    self._log_retry(
                         agent_id=provider.agent_id,
                         caller_agent_id=self.config.agent_id,
                         capability=capability.strip(),
