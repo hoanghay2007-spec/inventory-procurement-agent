@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import httpx
 import pytest
@@ -265,3 +266,42 @@ async def test_invoke_uses_external_agent_timeout():
         await agent.invoke("supplier.search", {}, conversation_id="c1", trace_id="t1")
 
     assert observed_timeout == [{"connect": 3.0, "read": 3.0, "write": 3.0, "pool": 3.0}]
+
+
+@pytest.mark.anyio
+async def test_invoke_success_emits_correlated_completion_log(caplog):
+    async def handler(request):
+        body = json.loads(request.content)
+        return httpx.Response(200, json=make_response(body))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent"),
+            client,
+        )
+        with caplog.at_level(logging.INFO, logger="src.distributed.agent_client"):
+            await agent.invoke(
+                "supplier.search",
+                {"product_id": "P001"},
+                conversation_id="conversation-log",
+                trace_id="trace-log",
+                idempotency_key="idem-log",
+            )
+
+    events = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "agent_invocation_completed"
+    ]
+    assert len(events) == 1
+    event = events[0]
+    assert event.outcome == "success"
+    assert event.from_agent_id == "inventory-agent"
+    assert event.to_agent_id == "supplier-agent"
+    assert event.agent_path == "inventory-agent->supplier-agent"
+    assert event.operation == "supplier.search"
+    assert event.conversation_id == "conversation-log"
+    assert event.trace_id == "trace-log"
+    assert event.retry_count == 0
+    assert event.http_status == 200
+    assert event.latency_ms >= 0
