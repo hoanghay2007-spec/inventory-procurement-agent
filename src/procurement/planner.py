@@ -271,7 +271,7 @@ def build_procurement_plan(
         price=best.price,
         total_cost=total_cost,
         lead_time=best.lead_time,
-        estimated_delivery=best.estimated_delivery(now),
+        estimated_delivery=best.estimated_delivery(now).astimezone(timezone.utc),
         offer_timestamp=best.timestamp.astimezone(timezone.utc),
     )
     logger.info("Chọn %s cho %s, total_cost=%d", best.supplier_id, product_id, total_cost)
