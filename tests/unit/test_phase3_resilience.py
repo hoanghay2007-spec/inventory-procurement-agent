@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-
 import httpx
 import pytest
 
@@ -22,6 +20,7 @@ def config() -> Settings:
 @pytest.mark.anyio
 async def test_health_endpoint_returns_success_and_configured_agent_id():
     from src.main import app
+    from src.distributed.config import settings
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -33,7 +32,7 @@ async def test_health_endpoint_returns_success_and_configured_agent_id():
     assert response.status_code == 200
     assert response.json() == {
         "status": "healthy",
-        "agent_id": app.state.__dict__.get("agent_id", "inventory-agent-"),
+        "agent_id": settings.agent_id,
     }
 
 
