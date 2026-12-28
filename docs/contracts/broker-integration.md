@@ -512,11 +512,13 @@ Tối thiểu ghi nhận:
 - `conversation_id`
 - `operation`
 - `agent_id`
-- `agent_path`
-- `latency`
+- `from_agent_id` / `to_agent_id` khi có trong transport envelope
+- `agent_path` ở log xử lý workflow
+- `latency_ms`
 - `retry_count`
 - `http_status`
-- `error`
+- `outcome` / `error`
+- `message_count` cho receive batch
 
 Theo dõi các thao tác:
 
@@ -525,7 +527,7 @@ Theo dõi các thao tác:
 - `ack`
 - `token_acquisition`
 
-Ghi nhận `sub` đã được xác minh nếu thông tin này được trả về qua contract của hạ tầng.
+Ghi nhận danh tính sender đã được Broker xác minh nếu thông tin này được trả về qua contract của hạ tầng. Không suy diễn `sub` từ dữ liệu chưa được xác minh.
 
 ### 9.2. Sensitive Information
 
