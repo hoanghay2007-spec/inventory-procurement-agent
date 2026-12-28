@@ -55,6 +55,22 @@ class AgentClient:
         self.client = client or httpx.AsyncClient(timeout=config.request_timeout)
         self._owns_client = client is None
 
+    @staticmethod
+    def _log_retry(agent_id: str, capability: str, trace_id: str, retry_count: int, *,
+                   error: str | None = None, http_status: int | None = None) -> None:
+        logger.warning(
+            "Retrying transient Agent invocation failure",
+            extra={
+                "event": "agent_invocation_retry",
+                "agent_id": agent_id,
+                "operation": capability,
+                "trace_id": trace_id,
+                "retry_count": retry_count,
+                "error": error,
+                "http_status": http_status,
+            },
+        )
+
     async def close(self) -> None:
         if self._owns_client:
             await self.client.aclose()
@@ -164,6 +180,7 @@ class AgentClient:
                 response.raise_for_status()
             except httpx.TimeoutException as exc:
                 if retry_enabled and attempt < self.MAX_RETRIES:
+                    self._log_retry(provider.agent_id, capability, trace_id, attempt + 1, error="TIMEOUT")
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
                 raise AgentUnavailableError(
@@ -176,6 +193,7 @@ class AgentClient:
                     and status in self.RETRYABLE_HTTP_STATUSES
                     and attempt < self.MAX_RETRIES
                 ):
+                    self._log_retry(provider.agent_id, capability, trace_id, attempt + 1, http_status=status)
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
                 if status >= 500:
@@ -187,6 +205,7 @@ class AgentClient:
                 ) from exc
             except httpx.RequestError as exc:
                 if retry_enabled and attempt < self.MAX_RETRIES:
+                    self._log_retry(provider.agent_id, capability, trace_id, attempt + 1, error=type(exc).__name__)
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
                 raise AgentUnavailableError(
