@@ -24,6 +24,11 @@ class JsonFormatter(logging.Formatter):
             "operation": getattr(record, "operation", None),
             "agent_path": getattr(record, "agent_path", None),
             "http_status": getattr(record, "http_status", None),
+            "action": getattr(record, "action", None),
+            "outcome": getattr(record, "outcome", None),
+            "message_count": getattr(record, "message_count", None),
+            "from_agent_id": getattr(record, "from_agent_id", None),
+            "to_agent_id": getattr(record, "to_agent_id", None),
         }
         return json.dumps(log_data, ensure_ascii=False)
 
