@@ -112,8 +112,12 @@ async def test_invalid_request_schema_is_failed_acked(broker, config):
         request_message(payload={"input": {}})
     )
 
-    broker.send.assert_not_awaited()
-    broker.ack.assert_awaited_once_with("msg-001", "failed")
+    broker.send.assert_awaited_once()
+    response = broker.send.await_args.kwargs["payload"]
+    assert response["status"] == "ERROR"
+    assert response["payload"]["error"]["error_code"] == "INVALID_REQUEST"
+    assert response["reply_to"] == "msg-001"
+    broker.ack.assert_awaited_once_with("msg-001", "success")
 
 
 @pytest.mark.anyio
