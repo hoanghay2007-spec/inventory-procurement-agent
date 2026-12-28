@@ -84,7 +84,7 @@ def test_unsupported_capability_returns_error_envelope():
     assert body["status"] == "ERROR"
     assert body["trace_id"] == "trace-001"
     assert body["reply_to"] == "msg-001"
-    assert body["payload"]["error"]["code"] == "INVALID_REQUEST"
+    assert body["payload"]["error"]["error_code"] == "INVALID_REQUEST"
 
 
 def test_wrong_destination_returns_error_envelope():
@@ -98,7 +98,7 @@ def test_wrong_destination_returns_error_envelope():
     body = response.json()
 
     assert body["status"] == "ERROR"
-    assert body["payload"]["error"]["code"] == "INVALID_REQUEST"
+    assert body["payload"]["error"]["error_code"] == "INVALID_REQUEST"
 
 
 def test_missing_trace_id_returns_validation_error():
@@ -159,4 +159,4 @@ def test_internal_error_returns_error_envelope(monkeypatch):
     assert body["trace_id"] == "trace-500"
     assert response.headers["X-Trace-Id"] == "trace-500"
     assert body["reply_to"] == "msg-500"
-    assert body["payload"]["error"]["code"] == "INTERNAL_ERROR"
+    assert body["payload"]["error"]["error_code"] == "INTERNAL_ERROR"
