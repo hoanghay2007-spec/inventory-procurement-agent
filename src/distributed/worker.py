@@ -373,24 +373,26 @@ class BrokerWorker:
                 # response when the Broker envelope identifies this Agent and
                 # supplies a trustworthy sender.
                 sender = raw.get("from")
-                if (
-                    isinstance(exc, ValidationError)
-                    and raw.get("to") == self.config.agent_id
-                    and isinstance(sender, str)
-                    and sender.strip()
-                ):
+                sender_is_trustworthy = isinstance(sender, str) and bool(sender.strip())
+                addressed_to_this_agent = raw.get("to") == self.config.agent_id
+
+                if sender_is_trustworthy and addressed_to_this_agent:
                     conversation_id = raw.get("conversation_id")
                     if not isinstance(conversation_id, str) or not conversation_id.strip():
                         conversation_id = message_id
-                    details = {
-                        "validation_errors": [
+
+                    details: dict[str, Any] = {}
+                    if isinstance(exc, ValidationError):
+                        details["validation_errors"] = [
                             {
                                 "field": ".".join(str(part) for part in item.get("loc", ())),
                                 "type": item.get("type", "validation_error"),
                             }
                             for item in exc.errors()
                         ]
-                    }
+                    else:
+                        details["field"] = "type"
+
                     response = AgentResponse(
                         message_id=str(uuid4()),
                         conversation_id=conversation_id,
@@ -401,7 +403,7 @@ class BrokerWorker:
                         payload={
                             "error": {
                                 "error_code": "INVALID_REQUEST",
-                                "message": "Broker request does not match the Agent Request schema.",
+                                "message": "Broker message does not match the supported request envelope.",
                                 "details": details,
                             }
                         },
@@ -418,8 +420,20 @@ class BrokerWorker:
                     await self.broker.ack(message_id, "success")
                     return
 
-                # Without a valid sender/recipient, no safe response destination exists.
-                await self.broker.ack(message_id, "failed")
+                # A terminal malformed message without a safe reply route cannot
+                # be answered. ACK success to discard it and prevent poison-message
+                # redelivery; transient failures and failed response sends are
+                # handled by the outer no-ACK branch instead.
+                logger.warning(
+                    "Discarding malformed Broker message without a safe reply route",
+                    extra={
+                        "event": "broker_message_discarded",
+                        "trace_id": trace_id,
+                        "message_id": message_id,
+                        "error": type(exc).__name__,
+                    },
+                )
+                await self.broker.ack(message_id, "success")
                 return
 
             mapped = _terminal_error(exc)
