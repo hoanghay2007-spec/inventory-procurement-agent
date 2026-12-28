@@ -376,3 +376,14 @@ def test_output_timestamps_are_utc():
                     timestamp=(NOW - timedelta(hours=1)).astimezone(vn).isoformat())])
     assert p.selected_supplier.offer_timestamp.utcoffset() == timedelta(0)
     assert all(r.timestamp.utcoffset() == timedelta(0) for r in p.rejected_offers)
+
+
+def test_estimated_delivery_is_normalized_to_utc():
+    local_now = NOW.astimezone(timezone(timedelta(hours=7)))
+    local_deadline = local_now + timedelta(days=3)
+    result = build_procurement_plan(
+        "PHY-LAB-01", 30, 18, [offer()], local_now, local_deadline, None
+    )
+    assert result is not None and result.selected_supplier is not None
+    assert result.selected_supplier.estimated_delivery.utcoffset() == timedelta(0)
+    assert result.selected_supplier.estimated_delivery == NOW + timedelta(days=2)
