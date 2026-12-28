@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from uuid import uuid4
 from urllib.parse import urlsplit
 from typing import Any
@@ -10,6 +11,9 @@ import httpx
 from src.common.schemas import AgentResponse
 from src.distributed.config import Settings, settings
 from src.distributed.registry import RegistryClient, RegistryError
+
+
+logger = logging.getLogger(__name__)
 
 
 class AgentInvocationError(RuntimeError):
@@ -35,9 +39,10 @@ class AgentProtocolError(AgentInvocationError):
 class AgentClient:
     """Direct HTTP client for invoking Agents discovered via Registry."""
 
-    MAX_RETRIES = 3
+    # Scope contract: at most two retries after the initial attempt.
+    MAX_RETRIES = 2
     RETRYABLE_HTTP_STATUSES = {502, 503, 504}
-    BACKOFF_SECONDS = (0.25, 0.5, 1.0)
+    BACKOFF_SECONDS = (0.5, 1.0)
 
     def __init__(
         self,
@@ -154,6 +159,7 @@ class AgentClient:
                     provider.endpoint,
                     json=envelope,
                     headers=headers,
+                    timeout=self.config.external_agent_timeout,
                 )
                 response.raise_for_status()
             except httpx.TimeoutException as exc:
