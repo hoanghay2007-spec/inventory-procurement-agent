@@ -136,3 +136,21 @@ Additional worker tests cover the response-consumer boundary:
 - The ACK call carries the original message Trace ID.
 
 These tests use AsyncMock and deterministic scheduling. They validate ACK ordering and failure semantics, not the Broker service's actual redelivery timing or delivery guarantees.
+
+
+## 10. Reproducible local Direct HTTP benchmark
+
+A standalone benchmark runner is available at `scripts/benchmark_direct_http.py`.
+
+Run from the repository root:
+
+```bash
+python scripts/benchmark_direct_http.py --samples 500 --concurrency 1
+python scripts/benchmark_direct_http.py --samples 1000 --concurrency 10
+```
+
+The script reports sample size, concurrency, wall-clock duration, throughput, minimum, mean, median (p50), p95 (nearest-rank) and maximum invocation latency.
+
+**Measurement boundary:** the benchmark uses `httpx.MockTransport` and an in-memory Registry stub. It measures local Python/AgentClient validation and scheduling overhead only. It excludes sockets, DNS, TLS, actual Registry discovery, remote Agent execution, Broker delivery and database work. Therefore these values must be labeled *local MockTransport benchmark*, never end-to-end Agent/network latency.
+
+For a meaningful comparison, record Python version, OS/CPU, dependency versions, sample size and concurrency. Run multiple independent trials and compare distributions; do not treat one run as a stable performance claim. A future real-network benchmark requires an authorized reachable test Agent and must be reported separately.
