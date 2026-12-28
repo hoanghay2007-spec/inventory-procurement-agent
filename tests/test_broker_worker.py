@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -403,4 +404,82 @@ async def test_terminal_error_response_send_failure_is_not_acked(broker, config,
     await worker._process(request_message())
 
     broker.send.assert_awaited_once()
+    broker.ack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_duplicate_delivery_reuses_business_idempotency_key(broker, config, monkeypatch):
+    calls = []
+
+    def handler(capability, data, *, idempotency_key=None):
+        calls.append(idempotency_key)
+        return {"reservation": {"reservation_id": "res-stable"}}
+
+    monkeypatch.setattr(worker_module, "handle_request", handler)
+    worker = BrokerWorker(broker=broker, config=config)
+    message = request_message(
+        payload={
+            "capability": "reserve_stock",
+            "input": {"product_id": "SKU-001", "quantity": 2},
+            "idempotency_key": "order-duplicate-001",
+        }
+    )
+
+    broker.ack.side_effect = [RuntimeError("ACK unavailable"), None]
+    await worker._process(message)
+    await worker._process(message)
+
+    assert calls == ["order-duplicate-001", "order-duplicate-001"]
+    assert broker.send.await_count == 2
+    first = broker.send.await_args_list[0].kwargs["payload"]
+    second = broker.send.await_args_list[1].kwargs["payload"]
+    assert first["payload"] == second["payload"]
+    assert first["reply_to"] == second["reply_to"] == "msg-001"
+    assert first["message_id"] != second["message_id"]
+    assert broker.ack.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_worker_shutdown_cancels_long_poll_without_ack(broker, config):
+    receive_started = asyncio.Event()
+    receive_cancelled = asyncio.Event()
+
+    async def blocking_receive():
+        receive_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            receive_cancelled.set()
+            raise
+
+    broker.receive.side_effect = blocking_receive
+    worker = BrokerWorker(broker=broker, config=config)
+    task = asyncio.create_task(worker.run())
+
+    await receive_started.wait()
+    worker.stop()
+    await asyncio.wait_for(task, timeout=0.5)
+
+    assert receive_cancelled.is_set()
+    broker.ack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_worker_task_cancellation_does_not_ack_inflight_message(broker, config, monkeypatch):
+    started = asyncio.Event()
+
+    async def blocked_process(message):
+        started.set()
+        await asyncio.Event().wait()
+
+    broker.receive.return_value = [request_message()]
+    worker = BrokerWorker(broker=broker, config=config)
+    monkeypatch.setattr(worker, "_process", blocked_process)
+    task = asyncio.create_task(worker.run())
+
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
     broker.ack.assert_not_awaited()

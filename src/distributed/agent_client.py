@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from time import perf_counter
 from uuid import uuid4
-from urllib.parse import urlsplit
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from src.common.schemas import AgentResponse
 from src.distributed.config import Settings, settings
 from src.distributed.registry import RegistryClient, RegistryError
+
+
+logger = logging.getLogger(__name__)
 
 
 class AgentInvocationError(RuntimeError):
@@ -35,9 +40,10 @@ class AgentProtocolError(AgentInvocationError):
 class AgentClient:
     """Direct HTTP client for invoking Agents discovered via Registry."""
 
-    MAX_RETRIES = 3
+    # Scope contract: at most two retries after the initial attempt.
+    MAX_RETRIES = 2
     RETRYABLE_HTTP_STATUSES = {502, 503, 504}
-    BACKOFF_SECONDS = (0.25, 0.5, 1.0)
+    BACKOFF_SECONDS = (0.5, 1.0)
 
     def __init__(
         self,
@@ -49,6 +55,39 @@ class AgentClient:
         self.config = config
         self.client = client or httpx.AsyncClient(timeout=config.request_timeout)
         self._owns_client = client is None
+
+    @staticmethod
+    def _log_retry(
+        *,
+        agent_id: str,
+        caller_agent_id: str,
+        capability: str,
+        message_id: str,
+        conversation_id: str,
+        trace_id: str,
+        retry_count: int,
+        latency_ms: float,
+        error: str | None = None,
+        http_status: int | None = None,
+    ) -> None:
+        logger.warning(
+            "Retrying transient Agent invocation failure",
+            extra={
+                "event": "agent_invocation_retry",
+                "agent_id": agent_id,
+                "from_agent_id": caller_agent_id,
+                "to_agent_id": agent_id,
+                "agent_path": f"{caller_agent_id}->{agent_id}",
+                "operation": capability,
+                "message_id": message_id,
+                "conversation_id": conversation_id,
+                "trace_id": trace_id,
+                "latency_ms": latency_ms,
+                "retry_count": retry_count,
+                "error": error,
+                "http_status": http_status,
+            },
+        )
 
     async def close(self) -> None:
         if self._owns_client:
@@ -136,6 +175,7 @@ class AgentClient:
 
         for attempt in range(max_attempts):
             request_message_id = str(uuid4())
+            attempt_started = perf_counter()
             envelope = {
                 "message_id": request_message_id,
                 "conversation_id": conversation_id,
@@ -154,10 +194,22 @@ class AgentClient:
                     provider.endpoint,
                     json=envelope,
                     headers=headers,
+                    timeout=self.config.external_agent_timeout,
                 )
                 response.raise_for_status()
             except httpx.TimeoutException as exc:
                 if retry_enabled and attempt < self.MAX_RETRIES:
+                    self._log_retry(
+                        agent_id=provider.agent_id,
+                        caller_agent_id=self.config.agent_id,
+                        capability=capability.strip(),
+                        message_id=request_message_id,
+                        conversation_id=conversation_id,
+                        trace_id=trace_id,
+                        retry_count=attempt + 1,
+                        latency_ms=round((perf_counter() - attempt_started) * 1000, 2),
+                        error="TIMEOUT",
+                    )
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
                 raise AgentUnavailableError(
@@ -170,6 +222,17 @@ class AgentClient:
                     and status in self.RETRYABLE_HTTP_STATUSES
                     and attempt < self.MAX_RETRIES
                 ):
+                    self._log_retry(
+                        agent_id=provider.agent_id,
+                        caller_agent_id=self.config.agent_id,
+                        capability=capability.strip(),
+                        message_id=request_message_id,
+                        conversation_id=conversation_id,
+                        trace_id=trace_id,
+                        retry_count=attempt + 1,
+                        latency_ms=round((perf_counter() - attempt_started) * 1000, 2),
+                        http_status=status,
+                    )
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
                 if status >= 500:
@@ -181,6 +244,17 @@ class AgentClient:
                 ) from exc
             except httpx.RequestError as exc:
                 if retry_enabled and attempt < self.MAX_RETRIES:
+                    self._log_retry(
+                        agent_id=provider.agent_id,
+                        caller_agent_id=self.config.agent_id,
+                        capability=capability.strip(),
+                        message_id=request_message_id,
+                        conversation_id=conversation_id,
+                        trace_id=trace_id,
+                        retry_count=attempt + 1,
+                        latency_ms=round((perf_counter() - attempt_started) * 1000, 2),
+                        error=type(exc).__name__,
+                    )
                     await asyncio.sleep(self.BACKOFF_SECONDS[attempt])
                     continue
                 raise AgentUnavailableError(

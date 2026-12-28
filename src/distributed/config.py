@@ -25,6 +25,7 @@ class Settings:
     scopes: tuple[str, ...] = tuple(os.getenv("IDENTITY_SCOPES", "broker:send broker:receive broker:ack").split())
     agent_secret_file: str = os.getenv("AGENT_SECRET_FILE", "")
     request_timeout: float = float(os.getenv("REQUEST_TIMEOUT", "10"))
+    external_agent_timeout: float = float(os.getenv("EXTERNAL_AGENT_TIMEOUT", "3"))
     broker_poll_wait: int = int(os.getenv("BROKER_POLL_WAIT", "20"))
     broker_reconnect_seconds: float = float(os.getenv("BROKER_RECONNECT_SECONDS", "3"))
     broker_worker_enabled: bool = os.getenv("BROKER_WORKER_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
@@ -34,6 +35,8 @@ class Settings:
             raise ValueError("AGENT_ID must match the Registry Agent ID format")
         if not math.isfinite(self.request_timeout) or self.request_timeout <= 0:
             raise ValueError("REQUEST_TIMEOUT must be a finite positive number")
+        if not math.isfinite(self.external_agent_timeout) or self.external_agent_timeout <= 0:
+            raise ValueError("EXTERNAL_AGENT_TIMEOUT must be a finite positive number")
         if not math.isfinite(self.broker_reconnect_seconds) or self.broker_reconnect_seconds <= 0:
             raise ValueError("BROKER_RECONNECT_SECONDS must be a finite positive number")
         if not 1 <= self.broker_poll_wait <= 20:

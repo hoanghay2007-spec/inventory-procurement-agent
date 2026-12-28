@@ -121,7 +121,7 @@ async def test_invoke_timeout_without_key_is_not_retried():
 
 
 @pytest.mark.anyio
-async def test_invoke_retries_503_with_same_operation_identity_and_new_message_id():
+async def test_invoke_retries_503_with_same_operation_identity_and_new_message_id(caplog):
     attempts = []
 
     async def handler(request):
@@ -144,6 +144,19 @@ async def test_invoke_retries_503_with_same_operation_identity_and_new_message_i
     assert all(x[0]["conversation_id"] == "c-retry" for x in attempts)
     assert all(x[0]["trace_id"] == "t-retry" for x in attempts)
     assert [x[1] for x in attempts] == ["idem-retry", "idem-retry"]
+    retry_logs = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "agent_invocation_retry"
+    ]
+    assert len(retry_logs) == 1
+    assert retry_logs[0].message_id == attempts[0][0]["message_id"]
+    assert retry_logs[0].conversation_id == "c-retry"
+    assert retry_logs[0].trace_id == "t-retry"
+    assert retry_logs[0].from_agent_id == "inventory-agent"
+    assert retry_logs[0].to_agent_id == "supplier-agent"
+    assert retry_logs[0].agent_path == "inventory-agent->supplier-agent"
+    assert retry_logs[0].retry_count == 1
+    assert retry_logs[0].latency_ms >= 0
 
 
 @pytest.mark.anyio
@@ -182,3 +195,73 @@ async def test_invoke_rejects_broker_pull_endpoint():
         )
         with pytest.raises(AgentProtocolError):
             await agent.invoke("supplier.search", {}, conversation_id="c1", trace_id="t1")
+
+
+@pytest.mark.anyio
+async def test_invoke_stops_after_two_retries_and_preserves_idempotency_key(monkeypatch):
+    attempts = []
+    sleeps = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("src.distributed.agent_client.asyncio.sleep", fake_sleep)
+
+    async def handler(request):
+        attempts.append(request.headers.get("Idempotency-Key"))
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent", external_agent_timeout=3.0),
+            client,
+        )
+        with pytest.raises(AgentUnavailableError):
+            await agent.invoke(
+                "supplier.search", {}, conversation_id="c-retry", trace_id="t-retry",
+                idempotency_key="same-key",
+            )
+
+    assert len(attempts) == 3
+    assert attempts == ["same-key", "same-key", "same-key"]
+    assert sleeps == [0.5, 1.0]
+
+
+@pytest.mark.anyio
+async def test_invoke_does_not_retry_terminal_4xx_even_with_idempotency_key():
+    attempts = 0
+
+    async def handler(request):
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(400)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(FakeRegistry([make_provider()]), Settings(agent_id="inventory-agent"), client)
+        with pytest.raises(AgentProtocolError):
+            await agent.invoke(
+                "supplier.search", {}, conversation_id="c1", trace_id="t1",
+                idempotency_key="idem-400",
+            )
+
+    assert attempts == 1
+
+
+@pytest.mark.anyio
+async def test_invoke_uses_external_agent_timeout():
+    observed_timeout = []
+
+    async def handler(request):
+        observed_timeout.append(request.extensions.get("timeout"))
+        return httpx.Response(200, json=make_response(json.loads(request.content)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent", external_agent_timeout=3.0),
+            client,
+        )
+        await agent.invoke("supplier.search", {}, conversation_id="c1", trace_id="t1")
+
+    assert observed_timeout == [{"connect": 3.0, "read": 3.0, "write": 3.0, "pool": 3.0}]
