@@ -61,7 +61,7 @@ def test_tv4_search_and_check_availability_via_agent_api() -> None:
             )
             assert r_404.status_code == 404
             assert r_404.json()["status"] == "ERROR"
-            assert r_404.json()["payload"]["error"]["code"] == "PRODUCT_NOT_FOUND"
+            assert r_404.json()["payload"]["error"]["error_code"] == "PRODUCT_NOT_FOUND"
 
             # Reservation ProductNotFoundError exposes details, not product_id.
             # The API adapter must preserve the agreed 404 envelope without raising
@@ -73,7 +73,7 @@ def test_tv4_search_and_check_availability_via_agent_api() -> None:
             )
             assert r_reserve_404.status_code == 404
             assert r_reserve_404.json()["status"] == "ERROR"
-            assert r_reserve_404.json()["payload"]["error"]["code"] == "PRODUCT_NOT_FOUND"
+            assert r_reserve_404.json()["payload"]["error"]["error_code"] == "PRODUCT_NOT_FOUND"
 
 
 def test_tv4_reserve_replay_conflict_fulfill_and_cancel_via_agent_api() -> None:
@@ -86,7 +86,7 @@ def test_tv4_reserve_replay_conflict_fulfill_and_cancel_via_agent_api() -> None:
                 json=_envelope("reserve_stock", {"product": sku, "quantity": 5}),
             )
             assert r_no_key.status_code == 400
-            assert r_no_key.json()["payload"]["error"]["code"] == "INVALID_REQUEST"
+            assert r_no_key.json()["payload"]["error"]["error_code"] == "INVALID_REQUEST"
 
             # 2. Reserve thành công + Replay cùng key -> cùng reservation_id, không trừ 2 lần
             key_res = f"api-res-{uuid4().hex}"
@@ -121,7 +121,7 @@ def test_tv4_reserve_replay_conflict_fulfill_and_cancel_via_agent_api() -> None:
                 ),
             )
             assert r1_ttl_conflict.status_code == 409
-            assert r1_ttl_conflict.json()["payload"]["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+            assert r1_ttl_conflict.json()["payload"]["error"]["error_code"] == "IDEMPOTENCY_CONFLICT"
 
             # 4. Fulfill -> 200 FULFILLED (on_hand giảm từ 20 -> 15, reserved về 0)
             r_ful = client.post(
@@ -142,7 +142,7 @@ def test_tv4_reserve_replay_conflict_fulfill_and_cancel_via_agent_api() -> None:
                 json=_envelope("fulfill_reservation", {"reservation_id": res1["reservation_id"]}),
             )
             assert r_double.status_code == 409
-            assert r_double.json()["payload"]["error"]["code"] == "INVALID_RESERVATION_STATE"
+            assert r_double.json()["payload"]["error"]["error_code"] == "INVALID_RESERVATION_STATE"
 
             # 6. Reserve mới rồi Cancel -> 200 CANCELLED (on_hand giữ nguyên 15, reserved về 0)
             r2 = client.post(
@@ -171,7 +171,7 @@ def test_tv4_reserve_replay_conflict_fulfill_and_cancel_via_agent_api() -> None:
                 json=_envelope("reserve_stock", {"product": sku, "quantity": 99}),
             )
             assert r_short.status_code == 409
-            assert r_short.json()["payload"]["error"]["code"] == "INSUFFICIENT_STOCK"
+            assert r_short.json()["payload"]["error"]["error_code"] == "INSUFFICIENT_STOCK"
 
 
 def test_tv4_missing_inventory_maps_to_internal_error_without_leaking_sql() -> None:
@@ -185,5 +185,5 @@ def test_tv4_missing_inventory_maps_to_internal_error_without_leaking_sql() -> N
             assert r.status_code == 500
             body = r.json()
             assert body["status"] == "ERROR"
-            assert body["payload"]["error"]["code"] == "INTERNAL_ERROR"
+            assert body["payload"]["error"]["error_code"] == "INTERNAL_ERROR"
             assert "SELECT" not in body["payload"]["error"]["message"].upper()
