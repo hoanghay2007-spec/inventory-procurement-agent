@@ -159,3 +159,14 @@ For a meaningful comparison, record Python version, OS/CPU, dependency versions,
 ### Benchmark runner automated checks
 
 `tests/test_direct_http_benchmark.py` covers nearest-rank percentile behavior, empty-sample rejection and a small concurrent benchmark smoke run. The smoke test validates output shape and basic metric invariants; it is not a statistically meaningful performance sample and must not be cited as a performance result.
+
+
+## 11. Additional Broker cancellation and redelivery fault tests
+
+The follow-up worker tests exercise three at-least-once edge cases:
+
+- Cancellation while a synchronous request handler is running through `asyncio.to_thread`: the coroutine propagates cancellation and does not ACK, while the already-running thread may continue. The test confirms the business `idempotency_key` reaches the handler. It does **not** prove durable deduplication; that remains TV4's responsibility.
+- Receive and stop complete in the same scheduling window: shutdown wins, the received batch is not processed or ACKed, and it remains dependent on Broker redelivery semantics.
+- Response handling succeeds but ACK fails: replaying the same Broker response invokes the response handler again. The response consumer must therefore be idempotent; `PendingRequestManager` ignores a response when its Future has already completed.
+
+These are deterministic local tests. They do not establish the Broker service's visibility timeout, lease, or redelivery timing. No production behavior or external Broker guarantee is inferred from AsyncMock.
