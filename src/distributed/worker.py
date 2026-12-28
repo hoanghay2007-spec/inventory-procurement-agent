@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import asyncio
@@ -14,6 +13,18 @@ from src.common.observability import configure_logging
 from src.common.schemas import AgentRequest, AgentResponse
 from src.distributed.broker import BrokerClient
 from src.distributed.config import Settings, settings
+from src.inventory.service import (
+    InventoryDataIntegrityError,
+    ProductNotFoundError as InventoryProductNotFoundError,
+)
+from src.reservation.exceptions import (
+    IdempotencyConflictError,
+    InsufficientStockError,
+    InvalidReservationStateError,
+    ProductNotFoundError as ReservationProductNotFoundError,
+    ReservationExpiredError,
+    ReservationNotFoundError,
+)
 
 
 logger = configure_logging(settings.log_level)
@@ -22,6 +33,50 @@ ResponseHandler = Callable[
     [dict[str, Any]],
     Awaitable[None] | None,
 ]
+
+
+def _terminal_error(
+    exc: Exception,
+) -> tuple[str, str, dict[str, Any]] | None:
+    """Return a safe, canonical error tuple for non-retryable request errors."""
+    if isinstance(exc, (InventoryProductNotFoundError, ReservationProductNotFoundError)):
+        details = getattr(exc, "details", None)
+        if not details:
+            product_id = getattr(exc, "product_id", None)
+            details = {"product_id": product_id} if product_id is not None else {}
+        return "PRODUCT_NOT_FOUND", str(exc), details
+
+    if isinstance(exc, ReservationNotFoundError):
+        return "RESERVATION_NOT_FOUND", str(exc), exc.details
+
+    if isinstance(exc, InsufficientStockError):
+        return "INSUFFICIENT_STOCK", str(exc), exc.details
+
+    if isinstance(exc, InvalidReservationStateError):
+        return "INVALID_RESERVATION_STATE", str(exc), exc.details
+
+    if isinstance(exc, ReservationExpiredError):
+        return "RESERVATION_EXPIRED", str(exc), exc.details
+
+    if isinstance(exc, IdempotencyConflictError):
+        return "IDEMPOTENCY_CONFLICT", str(exc), exc.details
+
+    if isinstance(exc, InventoryDataIntegrityError):
+        # Never expose database or internal consistency details to the caller.
+        return (
+            "INTERNAL_ERROR",
+            "An internal data consistency error occurred while processing the request.",
+            {},
+        )
+
+    if isinstance(exc, (ValidationError, ValueError)):
+        return (
+            "INVALID_REQUEST",
+            "Unsupported capability or invalid request input.",
+            {},
+        )
+
+    return None
 
 
 class BrokerWorker:
@@ -50,10 +105,8 @@ class BrokerWorker:
     ) -> list[dict[str, Any]] | None:
         """Wait for Broker messages or stop signal.
 
-        Returns None when shutdown is requested.
-        Cancelling the HTTP receive request does not ACK any message.
+        Returns None when shutdown is requested. Cancelling receive does not ACK.
         """
-
         if self._stop.is_set():
             return None
 
@@ -72,24 +125,16 @@ class BrokerWorker:
                 return_when=asyncio.FIRST_COMPLETED,
             )
 
-            # Prefer shutdown if both tasks complete at nearly the same time.
             if stop_task in done and self._stop.is_set():
                 receive_task.cancel()
-
-                await asyncio.gather(
-                    receive_task,
-                    return_exceptions=True,
-                )
-
+                await asyncio.gather(receive_task, return_exceptions=True)
                 return None
 
             return await receive_task
-
         finally:
             for task in (receive_task, stop_task):
                 if not task.done():
                     task.cancel()
-
             await asyncio.gather(
                 receive_task,
                 stop_task,
@@ -98,18 +143,15 @@ class BrokerWorker:
 
     async def run(self) -> None:
         """Continuously pull and process Broker messages."""
-
         while not self._stop.is_set():
             try:
                 messages = await self._receive_or_stop()
-
                 if messages is None:
                     break
 
                 for message in messages:
                     if self._stop.is_set():
                         break
-
                     await self._process(message)
 
             except asyncio.CancelledError:
@@ -118,7 +160,6 @@ class BrokerWorker:
                     extra={"event": "broker_worker_cancelled"},
                 )
                 raise
-
             except Exception as exc:
                 logger.warning(
                     "Broker polling failed",
@@ -127,7 +168,6 @@ class BrokerWorker:
                         "error": type(exc).__name__,
                     },
                 )
-
                 try:
                     await asyncio.wait_for(
                         self._stop.wait(),
@@ -144,9 +184,41 @@ class BrokerWorker:
             },
         )
 
+    async def _send_error_response(
+        self,
+        request: AgentRequest,
+        error_code: str,
+        message: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        error: dict[str, Any] = {
+            "error_code": error_code,
+            "message": message,
+        }
+        if details:
+            error["details"] = details
+
+        response = AgentResponse(
+            message_id=str(uuid4()),
+            conversation_id=request.conversation_id,
+            trace_id=request.trace_id,
+            reply_to=request.message_id,
+            **{"from": self.config.agent_id, "to": request.from_},
+            status="ERROR",
+            payload={"error": error},
+        )
+        await self.broker.send(
+            to=request.from_,
+            message_id=response.message_id,
+            message_type="response",
+            payload=response.model_dump(by_alias=True),
+            trace_id=request.trace_id,
+            conversation_id=request.conversation_id,
+            reply_to=request.message_id,
+        )
+
     async def _process(self, raw: dict[str, Any]) -> None:
         """Validate, dispatch, respond, and ACK one Broker message."""
-
         if not isinstance(raw, dict):
             logger.warning(
                 "Broker returned a non-object message",
@@ -155,7 +227,6 @@ class BrokerWorker:
             return
 
         message_id = raw.get("message_id")
-
         if not isinstance(message_id, str) or not message_id.strip():
             logger.warning(
                 "Broker message has no message_id",
@@ -168,16 +239,13 @@ class BrokerWorker:
 
         trace_id = str(raw.get("trace_id") or uuid4())
         started = perf_counter()
+        request: AgentRequest | None = None
 
         try:
             message_type = raw.get("type")
 
-            # Handle response messages only when a response handler exists.
             if message_type == "response":
                 if self.response_handler is None:
-                    # A response without a correlation consumer cannot become
-                    # processable through redelivery. Discard it terminally to
-                    # avoid a poison-message loop (Broker retries failed work).
                     logger.warning(
                         "Discarding Broker response without a response handler",
                         extra={
@@ -190,23 +258,18 @@ class BrokerWorker:
                     return
 
                 callback_result = self.response_handler(raw)
-
                 if inspect.isawaitable(callback_result):
                     await callback_result
-
                 await self.broker.ack(message_id, "success")
                 return
 
             if message_type != "request":
                 raise ValueError("Unsupported Broker message type")
 
-            # Validate incoming request against the shared Agent schema.
             request = AgentRequest.model_validate(
                 {
                     "message_id": message_id,
-                    "conversation_id": (
-                        raw.get("conversation_id") or message_id
-                    ),
+                    "conversation_id": raw.get("conversation_id") or message_id,
                     "trace_id": trace_id,
                     "from": raw.get("from"),
                     "to": raw.get("to"),
@@ -216,34 +279,57 @@ class BrokerWorker:
             )
 
             if request.to != self.config.agent_id:
-                raise ValueError(
-                    "Message addressed to another Agent"
+                raise ValueError("Message addressed to another Agent")
+
+            try:
+                result = await asyncio.to_thread(
+                    handle_request,
+                    request.payload.capability,
+                    request.payload.input,
+                    idempotency_key=request.payload.idempotency_key,
                 )
+                response = AgentResponse(
+                    message_id=str(uuid4()),
+                    conversation_id=request.conversation_id,
+                    trace_id=request.trace_id,
+                    reply_to=request.message_id,
+                    **{"from": self.config.agent_id, "to": request.from_},
+                    status="SUCCESS",
+                    payload=result,
+                )
+                error_code = None
+            except Exception as exc:
+                mapped = _terminal_error(exc)
+                if mapped is None:
+                    raise
+                error_code, error_message, error_details = mapped
+                await self._send_error_response(
+                    request,
+                    error_code,
+                    error_message,
+                    error_details,
+                )
+                # ACK success means the transport message was handled and a
+                # terminal application response was delivered, not business success.
+                await self.broker.ack(message_id, "success")
+                logger.warning(
+                    "Broker request completed with terminal application error",
+                    extra={
+                        "event": "broker_message_error_response_sent",
+                        "trace_id": trace_id,
+                        "message_id": message_id,
+                        "conversation_id": request.conversation_id,
+                        "agent_id": self.config.agent_id,
+                        "latency_ms": round((perf_counter() - started) * 1000, 2),
+                        "retry_count": 0,
+                        "error": error_code,
+                        "operation": request.payload.capability,
+                        "agent_path": f"{request.from_}->{self.config.agent_id}",
+                        "status": "ERROR",
+                    },
+                )
+                return
 
-            # Broker guide defines the envelope but leaves payload fields to
-            # Agent teams. Carry the business operation key in payload, without
-            # changing the shared Broker transport envelope.
-            result = await asyncio.to_thread(
-                handle_request,
-                request.payload.capability,
-                request.payload.input,
-                idempotency_key=request.payload.idempotency_key,
-            )
-
-            response = AgentResponse(
-                message_id=str(uuid4()),
-                conversation_id=request.conversation_id,
-                trace_id=request.trace_id,
-                reply_to=request.message_id,
-                **{
-                    "from": self.config.agent_id,
-                    "to": request.from_,
-                },
-                status="SUCCESS",
-                payload=result,
-            )
-
-            # Send response before acknowledging the original request.
             await self.broker.send(
                 to=request.from_,
                 message_id=response.message_id,
@@ -253,9 +339,6 @@ class BrokerWorker:
                 conversation_id=request.conversation_id,
                 reply_to=request.message_id,
             )
-
-            # If ACK fails after response delivery, Broker may redeliver.
-            # TV4 must provide durable idempotency for side-effecting actions.
             await self.broker.ack(message_id, "success")
 
             logger.info(
@@ -266,15 +349,10 @@ class BrokerWorker:
                     "message_id": message_id,
                     "conversation_id": request.conversation_id,
                     "agent_id": self.config.agent_id,
-                    "latency_ms": round(
-                        (perf_counter() - started) * 1000,
-                        2,
-                    ),
+                    "latency_ms": round((perf_counter() - started) * 1000, 2),
                     "retry_count": 0,
                     "operation": request.payload.capability,
-                    "agent_path": (
-                        f"{request.from_}->{self.config.agent_id}"
-                    ),
+                    "agent_path": f"{request.from_}->{self.config.agent_id}",
                     "status": "SUCCESS",
                 },
             )
@@ -290,8 +368,22 @@ class BrokerWorker:
                     "retry_count": 0,
                 },
             )
+            if request is None:
+                # Cannot safely construct a correlated response without a valid
+                # sender and request envelope.
+                await self.broker.ack(message_id, "failed")
+                return
 
-            await self.broker.ack(message_id, "failed")
+            mapped = _terminal_error(exc)
+            assert mapped is not None
+            error_code, error_message, error_details = mapped
+            await self._send_error_response(
+                request,
+                error_code,
+                error_message,
+                error_details,
+            )
+            await self.broker.ack(message_id, "success")
 
         except asyncio.CancelledError:
             raise
@@ -307,6 +399,6 @@ class BrokerWorker:
                     "retry_count": 0,
                 },
             )
-
-            # Do not ACK. Broker owns the redelivery policy.
+            # No ACK: transient infrastructure failures remain eligible
+            # for Broker redelivery.
             return
