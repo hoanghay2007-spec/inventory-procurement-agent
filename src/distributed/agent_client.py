@@ -167,6 +167,7 @@ class AgentClient:
                 capability=capability.strip(), conversation_id=conversation_id,
                 trace_id=trace_id, started=invocation_started,
                 error="REGISTRY_UNAVAILABLE",
+                caller_agent_id=self.config.agent_id,
             )
             raise AgentUnavailableError(
                 "Agent Registry discovery is unavailable"
