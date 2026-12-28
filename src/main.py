@@ -2,9 +2,9 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -96,7 +96,6 @@ async def lifespan(app: FastAPI):
         yield
 
     finally:
-        # 1. Stop Worker gracefully.
         if worker_task is not None:
             app.state.broker_worker.stop()
 
@@ -135,26 +134,21 @@ async def lifespan(app: FastAPI):
                     extra={"event": "broker_worker_failed"},
                 )
 
-        # Stop accepting Broker work before removing TV4 handlers.
-        # Otherwise an in-flight poll during shutdown could fall back to the mock dispatcher.
         if tv4_registered:
             unregister_tv4_handlers(dispatcher)
 
-        # 2. Close Broker HTTP client.
         if broker_client is not None:
             try:
                 await broker_client.close()
             except Exception:
                 logger.exception("Failed to close BrokerClient")
 
-        # 3. Close Registry discovery HTTP client.
         if registry_client is not None:
             try:
                 await registry_client.close()
             except Exception:
                 logger.exception("Failed to close RegistryClient")
 
-        # 4. Close Identity HTTP client.
         if token_client is not None:
             try:
                 await token_client.close()
@@ -164,9 +158,6 @@ async def lifespan(app: FastAPI):
         app.state.broker_worker = None
         app.state.broker_agent_client = None
         app.state.pending_requests = None
-
-        if tv4_registered:
-            unregister_tv4_handlers(dispatcher)
 
         logger.info(
             "Inventory Agent shutdown completed",
@@ -182,7 +173,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Middleware phải được đăng ký trên app.
 app.add_middleware(TraceIdMiddleware)
 
 
@@ -191,17 +181,58 @@ async def validation_exception_handler(
     request: Request,
     exc: RequestValidationError,
 ):
-    trace_id = getattr(request.state, "trace_id", None)
+    trace_id = getattr(request.state, "trace_id", None) or str(uuid4())
+    try:
+        incoming = await request.json()
+    except Exception:
+        incoming = {}
+    if not isinstance(incoming, dict):
+        incoming = {}
+
+    incoming_message_id = incoming.get("message_id")
+    incoming_conversation_id = incoming.get("conversation_id")
+    incoming_trace_id = incoming.get("trace_id")
+    sender = incoming.get("from")
+
+    message_id = (
+        incoming_message_id
+        if isinstance(incoming_message_id, str) and incoming_message_id.strip()
+        else str(uuid4())
+    )
+    conversation_id = (
+        incoming_conversation_id
+        if isinstance(incoming_conversation_id, str) and incoming_conversation_id.strip()
+        else message_id
+    )
+    trace_id = (
+        incoming_trace_id
+        if isinstance(incoming_trace_id, str) and incoming_trace_id.strip()
+        else trace_id
+    )
+    recipient = (
+        sender
+        if isinstance(sender, str) and sender.strip()
+        else "unknown"
+    )
+
+    # Expose only field locations and error types, never raw input values.
+    validation_details = [
+        {
+            "field": ".".join(str(part) for part in error.get("loc", ())),
+            "type": error.get("type", "validation_error"),
+        }
+        for error in exc.errors()
+    ]
 
     logger.warning(
         "Request validation failed",
         extra={
             "event": "api_validation_error",
             "trace_id": trace_id,
-            "message_id": None,
+            "message_id": message_id,
             "latency_ms": None,
             "retry_count": 0,
-            "error": "VALIDATION_ERROR",
+            "error": "INVALID_REQUEST",
             "operation": "request_validation",
             "agent_path": None,
             "http_status": 422,
@@ -210,8 +241,23 @@ async def validation_exception_handler(
 
     return JSONResponse(
         status_code=422,
+        headers={"X-Trace-Id": trace_id},
         content={
-            "detail": jsonable_encoder(exc.errors())
+            "message_id": str(uuid4()),
+            "conversation_id": conversation_id,
+            "trace_id": trace_id,
+            "reply_to": message_id,
+            "from": settings.agent_id,
+            "to": recipient,
+            "type": "response",
+            "status": "ERROR",
+            "payload": {
+                "error": {
+                    "error_code": "INVALID_REQUEST",
+                    "message": "Request does not match the Agent Request schema.",
+                    "details": {"validation_errors": validation_details},
+                }
+            },
         },
     )
 
