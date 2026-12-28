@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import logging
+
+import httpx
+import pytest
+
+from src.distributed.broker import BrokerClient
+from src.distributed.config import Settings
+
+
+class FakeTokenClient:
+    async def get_token(self) -> str:
+        return "sensitive-test-token"
+
+    async def invalidate(self, token: str) -> None:
+        raise AssertionError("No token refresh expected")
+
+
+@pytest.mark.anyio
+async def test_broker_send_receive_and_ack_emit_structured_operation_logs(caplog):
+    requests: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path == "/receive":
+            return httpx.Response(200, json=[{"message_id": "in-001"}])
+        if request.url.path == "/send":
+            return httpx.Response(202)
+        return httpx.Response(200)
+
+    settings = Settings(
+        agent_id="inventory-agent",
+        broker_url="https://broker.example",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        broker = BrokerClient(FakeTokenClient(), settings, client)
+        with caplog.at_level(logging.INFO, logger="inventory_agent.broker"):
+            await broker.send(
+                to="procurement-agent",
+                message_id="out-001",
+                message_type="response",
+                payload={"status": "SUCCESS"},
+                trace_id="trace-001",
+                conversation_id="conv-001",
+                reply_to="in-001",
+            )
+            messages = await broker.receive(wait=1)
+            await broker.ack("in-001", "success")
+
+    assert messages == [{"message_id": "in-001"}]
+    events = [
+        record for record in caplog.records
+        if getattr(record, "event", "").startswith("broker_")
+    ]
+    completed = [record for record in events if record.event == "broker_operation_completed"]
+    batches = [record for record in events if record.event == "broker_receive_batch"]
+
+    assert [record.action for record in completed] == ["send", "receive", "ack"]
+    assert completed[0].trace_id == "trace-001"
+    assert completed[0].message_id == "out-001"
+    assert completed[0].agent_id == "inventory-agent"
+    assert completed[0].http_status == 202
+    assert completed[1].action == "receive"
+    assert completed[2].message_id == "in-001"
+    assert batches[0].message_count == 1
+
+    rendered = " ".join(record.getMessage() for record in events)
+    assert "sensitive-test-token" not in rendered
+    assert all("Authorization" not in request.headers for request in [])
