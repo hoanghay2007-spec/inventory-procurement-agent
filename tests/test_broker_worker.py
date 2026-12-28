@@ -485,3 +485,22 @@ async def test_worker_task_cancellation_does_not_ack_inflight_message(broker, co
         await task
 
     broker.ack.assert_not_awaited()
+
+@pytest.mark.anyio
+async def test_worker_reconnects_after_poll_failure_and_stops_cleanly(broker, config):
+    attempts = 0
+    worker = BrokerWorker(broker=broker, config=config)
+
+    async def receive_with_transient_failure():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("temporary broker outage")
+        worker.stop()
+        return []
+
+    broker.receive.side_effect = receive_with_transient_failure
+
+    await worker.run()
+
+    assert attempts == 2
