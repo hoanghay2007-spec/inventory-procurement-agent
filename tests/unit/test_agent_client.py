@@ -391,3 +391,50 @@ async def test_invoke_registry_unavailable_emits_failure_log(caplog):
     assert events[0].error == "REGISTRY_UNAVAILABLE"
     assert events[0].trace_id == "registry-trace"
     assert "private registry detail" not in events[0].getMessage()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("field", "wrong_value", "error_code", "message"),
+    [
+        ("reply_to", "another-request", "REPLY_TO_MISMATCH", "reply_to"),
+        ("conversation_id", "another-conversation", "CONVERSATION_ID_MISMATCH", "conversation_id"),
+        ("trace_id", "another-trace", "TRACE_ID_MISMATCH", "trace_id"),
+        ("from", "imposter-agent", "SENDER_MISMATCH", "sender"),
+        ("to", "another-caller", "RECIPIENT_MISMATCH", "recipient"),
+    ],
+)
+async def test_invoke_rejects_response_correlation_mismatch_and_logs_safe_failure(
+    caplog, field, wrong_value, error_code, message
+):
+    async def handler(request):
+        body = json.loads(request.content)
+        response = make_response(body)
+        response[field] = wrong_value
+        return httpx.Response(200, json=response)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent"),
+            client,
+        )
+        with caplog.at_level(logging.WARNING, logger="src.distributed.agent_client"):
+            with pytest.raises(AgentProtocolError, match=message):
+                await agent.invoke(
+                    "supplier.search", {}, conversation_id="correlation-conv",
+                    trace_id="correlation-trace",
+                )
+
+    failures = [
+        record for record in caplog.records
+        if getattr(record, "event", None) == "agent_invocation_failed"
+    ]
+    assert len(failures) == 1
+    assert failures[0].error == error_code
+    assert failures[0].conversation_id == "correlation-conv"
+    assert failures[0].trace_id == "correlation-trace"
+    assert not any(
+        getattr(record, "event", None) == "agent_invocation_completed"
+        for record in caplog.records
+    )
