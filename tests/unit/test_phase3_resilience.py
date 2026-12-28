@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from src.distributed.agent_client import AgentClient, AgentNotFoundError
+from src.distributed.agent_client import AgentClient, AgentNotFoundError, AgentUnavailableError
 from src.distributed.config import Settings
 from src.distributed.registry import Provider, RegistryClient
 
@@ -163,11 +163,11 @@ async def test_provider_timeout_after_successful_discovery_fails_without_retry_w
         transport=httpx.MockTransport(handler)
     ) as http:
         agent = AgentClient(
-            registry=type("FakeRegistry", (), {"discover": discover})(),
+            registry=type("FakeRegistry", (), {"discover": lambda self, capability: _providers([provider])})(),
             config=Settings(agent_id="inventory-agent"),
             client=http,
         )
-        with pytest.raises(Exception) as error:
+        with pytest.raises(AgentUnavailableError):
             await agent.invoke(
                 "get_supplier_offer",
                 {"product_id": "PHY-LAB-01"},
@@ -175,6 +175,5 @@ async def test_provider_timeout_after_successful_discovery_fails_without_retry_w
                 trace_id="trace-offline-after-discovery",
             )
 
-    assert error.type.__name__ == "AgentUnavailableError"
     assert len(attempts) == 1
 
