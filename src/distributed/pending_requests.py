@@ -144,6 +144,10 @@ class PendingRequestManager:
             )
             return
 
+        # register() stores normalized request IDs; normalize the response
+        # correlation key before lookup so harmless surrounding whitespace
+        # cannot turn a valid response into an unmatched/ACKed message.
+        reply_to = reply_to.strip()
         pending = self._pending.get(reply_to)
 
         if pending is None:
