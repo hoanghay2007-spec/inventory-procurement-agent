@@ -37,6 +37,12 @@ class PendingRequestManager:
         self.config = config
         self._pending: dict[str, PendingRequest] = {}
 
+    @staticmethod
+    def _normalize_request_id(request_id: str) -> str:
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("request_id must be a non-empty string")
+        return request_id.strip()
+
     def register(
         self,
         request_id: str,
@@ -75,6 +81,9 @@ class PendingRequestManager:
 
     def fail(self, request_id: str, error: Exception) -> None:
         """Fail and remove a pending request."""
+        request_id = self._normalize_request_id(request_id)
+        if not isinstance(error, Exception):
+            raise ValueError("error must be an Exception instance")
         pending = self._pending.pop(request_id, None)
 
         if pending is not None and not pending.future.done():
@@ -86,6 +95,7 @@ class PendingRequestManager:
         future: asyncio.Future[AgentResponse] | None = None,
     ) -> None:
         """Remove a pending request and cancel its unresolved Future."""
+        request_id = self._normalize_request_id(request_id)
         pending = self._pending.get(request_id)
 
         if pending is None:
@@ -108,6 +118,7 @@ class PendingRequestManager:
         timeout: float,
     ) -> AgentResponse:
         """Wait for a response and always clean up pending state."""
+        request_id = self._normalize_request_id(request_id)
         try:
             return await asyncio.wait_for(
                 asyncio.shield(future),
@@ -144,6 +155,10 @@ class PendingRequestManager:
             )
             return
 
+        # register() stores normalized request IDs; normalize the response
+        # correlation key before lookup so harmless surrounding whitespace
+        # cannot turn a valid response into an unmatched/ACKed message.
+        reply_to = self._normalize_request_id(reply_to)
         pending = self._pending.get(reply_to)
 
         if pending is None:

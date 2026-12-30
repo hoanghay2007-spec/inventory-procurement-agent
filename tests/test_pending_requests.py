@@ -207,3 +207,77 @@ async def test_rejected_broker_response_does_not_resolve_as_success(config, capl
     assert rejected[0].message_id == "response-1"
     assert rejected[0].reply_to == "request-1"
     assert rejected[0].trace_id == "wrong-trace"
+
+
+@pytest.mark.anyio
+async def test_response_reply_to_is_normalized_before_pending_lookup(config):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-1",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    await manager.handle_response(response(reply_to="  request-1  "))
+
+    result = await manager.wait("request-1", future, timeout=0.1)
+    assert result.reply_to == "request-1"
+    assert result.payload == {"offer": "MOCK"}
+    assert manager._pending == {}
+
+
+@pytest.mark.anyio
+async def test_fail_normalizes_request_id_and_delivers_exception(config):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-fail",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    manager.fail("  request-fail  ", ResponseProtocolError("remote failed"))
+
+    with pytest.raises(ResponseProtocolError, match="remote failed"):
+        await future
+    assert manager._pending == {}
+
+
+@pytest.mark.anyio
+async def test_discard_normalizes_request_id(config):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        "request-discard",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+
+    manager.discard("  request-discard  ", future)
+
+    assert future.cancelled()
+    assert manager._pending == {}
+
+
+@pytest.mark.anyio
+async def test_discard_with_old_future_does_not_remove_newer_request(config):
+    manager = PendingRequestManager(config)
+    old_future = manager.register(
+        "request-reused",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-1",
+        trace_id="trace-1",
+    )
+    manager.discard("request-reused", old_future)
+    new_future = manager.register(
+        "request-reused",
+        expected_agent_id="supplier-agent",
+        conversation_id="conv-2",
+        trace_id="trace-2",
+    )
+
+    manager.discard("request-reused", old_future)
+
+    assert manager._pending["request-reused"].future is new_future
+    manager.discard("request-reused", new_future)
