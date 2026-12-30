@@ -27,12 +27,12 @@ class AgentRequest(BaseModel):
 
 
 class AgentResponse(BaseModel):
-    message_id: str
-    conversation_id: str
-    trace_id: str
-    reply_to: str
-    from_: str = Field(alias="from")
-    to: str
+    message_id: str = Field(min_length=1)
+    conversation_id: str = Field(min_length=1)
+    trace_id: str = Field(min_length=1)
+    reply_to: str = Field(min_length=1)
+    from_: str = Field(alias="from", min_length=1)
+    to: str = Field(min_length=1)
     type: Literal["response"] = "response"
     status: Literal["SUCCESS", "PARTIAL", "ERROR"]
     payload: dict[str, Any] = Field(default_factory=dict)

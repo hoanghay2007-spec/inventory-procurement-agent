@@ -81,6 +81,29 @@ async def test_invoke_success_and_propagates_trace_and_idempotency():
 
 
 @pytest.mark.anyio
+async def test_invoke_rejects_response_with_blank_message_id():
+    async def handler(request):
+        body = json.loads(request.content)
+        response = make_response(body)
+        response["message_id"] = "   "
+        return httpx.Response(200, json=response)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agent = AgentClient(
+            FakeRegistry([make_provider()]),
+            Settings(agent_id="inventory-agent"),
+            client,
+        )
+        with pytest.raises(AgentProtocolError, match="invalid Response Envelope"):
+            await agent.invoke(
+                "supplier.search",
+                {},
+                conversation_id="blank-response-id",
+                trace_id="blank-response-trace",
+            )
+
+
+@pytest.mark.anyio
 async def test_invoke_agent_not_found():
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))) as client:
         agent = AgentClient(FakeRegistry([]), Settings(agent_id="inventory-agent"), client)
