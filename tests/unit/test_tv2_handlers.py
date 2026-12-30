@@ -149,11 +149,12 @@ def test_infeasible_procurement_raises_with_business_payload():
                             structured(quantity=30, require_reservation=True, deadline=deadline(3), budget=1))
     err = info.value
     assert err.error_code == "NO_FEASIBLE_PROCUREMENT"
-    assert err.details["availability"]["available"] == 18
-    assert err.details["availability"]["shortage"] == 12
-    assert err.details["procurement_plan"]["feasible"] is False
-    assert err.details["procurement_plan"]["reason"] == "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"   # B thiếu hàng, C trễ, D stale, A/E vượt budget
-    assert err.details["procurement_plan"]["rejected_offers"]
+    assert err.details == {"product_id": "PHY-LAB-01", "reason": "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"}
+    assert err.business_payload["availability"]["available"] == 18
+    assert err.business_payload["availability"]["shortage"] == 12
+    assert err.business_payload["procurement_plan"]["feasible"] is False
+    assert err.business_payload["procurement_plan"]["reason"] == "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"   # B thiếu hàng, C trễ, D stale, A/E vượt budget
+    assert err.business_payload["procurement_plan"]["rejected_offers"]
     assert tv4.reserve_calls == []
 
 
@@ -320,7 +321,8 @@ def test_build_plan_infeasible_raises():
     dispatcher, _ = make()
     with pytest.raises(ProcurementInfeasibleError) as info:
         dispatcher.dispatch("build_procurement_plan", {"product_id": "LABCOAT-L", "quantity": 5})
-    assert info.value.details["procurement_plan"]["reason"] == "NO_OFFERS"
+    assert info.value.details["reason"] == "NO_OFFERS"
+    assert info.value.business_payload["procurement_plan"]["reason"] == "NO_OFFERS"
 
 
 @pytest.mark.parametrize("bad", [{"product_id": "PHY-LAB-01", "quantity": 30, "deadline": "2026-12-11"},
