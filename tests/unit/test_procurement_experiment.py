@@ -20,3 +20,13 @@ def test_experiment_runs_and_all_cases_pass(tmp_path):
 
     with open(tmp_path / "procurement_planning.csv", encoding="utf-8-sig") as f:
         assert len(list(csv.DictReader(f))) == 18
+
+
+def test_nearest_rank_percentile_boundaries():
+    from experiments.procurement_planning import _percentile
+
+    values = list(range(1, 101))
+    assert _percentile(values, 0) == 1
+    assert _percentile(values, 50) == 50
+    assert _percentile(values, 95) == 95
+    assert _percentile(values, 100) == 100
