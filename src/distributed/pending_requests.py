@@ -45,25 +45,30 @@ class PendingRequestManager:
         conversation_id: str,
         trace_id: str,
     ) -> asyncio.Future[AgentResponse]:
-        if not isinstance(request_id, str) or not request_id.strip():
-            raise ValueError("request_id must be a non-empty string")
+        identifiers = {
+            "request_id": request_id,
+            "expected_agent_id": expected_agent_id,
+            "conversation_id": conversation_id,
+            "trace_id": trace_id,
+        }
+        normalized: dict[str, str] = {}
+        for name, value in identifiers.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+            normalized[name] = value.strip()
 
+        request_id = normalized["request_id"]
         if request_id in self._pending:
             raise ValueError("request_id must be unique")
-
-        if not expected_agent_id or not conversation_id or not trace_id:
-            raise ValueError(
-                "expected_agent_id, conversation_id and trace_id are required"
-            )
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future[AgentResponse] = loop.create_future()
 
         self._pending[request_id] = PendingRequest(
             future=future,
-            expected_agent_id=expected_agent_id,
-            conversation_id=conversation_id,
-            trace_id=trace_id,
+            expected_agent_id=normalized["expected_agent_id"],
+            conversation_id=normalized["conversation_id"],
+            trace_id=normalized["trace_id"],
         )
 
         return future
