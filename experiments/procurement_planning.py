@@ -133,9 +133,18 @@ def _latency_ms(args: tuple, offers: list[Any], repeats: int) -> list[float]:
 
 
 def _percentile(values: list[float], p: float) -> float:
+    """Nearest-rank percentile; p=0 returns the minimum observation."""
+    import math
+
+    if not values:
+        raise ValueError("percentile requires at least one observation")
+    if not 0 <= p <= 100:
+        raise ValueError("percentile p must be between 0 and 100")
     ordered = sorted(values)
-    index = max(0, min(len(ordered) - 1, round(p / 100 * len(ordered) + 0.5) - 1))
-    return ordered[index]            # nearest-rank
+    if p == 0:
+        return ordered[0]
+    rank = math.ceil((p / 100) * len(ordered))
+    return ordered[max(0, rank - 1)]
 
 
 def run_dataset_scenario(scenario: dict[str, Any], dataset: dict[str, Any],
