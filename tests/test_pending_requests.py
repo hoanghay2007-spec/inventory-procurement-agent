@@ -49,6 +49,50 @@ async def test_correlates_response_and_resolves_future(config):
 
 
 @pytest.mark.anyio
+async def test_register_normalizes_correlation_identifiers(config):
+    manager = PendingRequestManager(config)
+    future = manager.register(
+        " request-1 ",
+        expected_agent_id=" supplier-agent ",
+        conversation_id=" conv-1 ",
+        trace_id=" trace-1 ",
+    )
+
+    assert "request-1" in manager._pending
+    pending = manager._pending["request-1"]
+    assert pending.expected_agent_id == "supplier-agent"
+    assert pending.conversation_id == "conv-1"
+    assert pending.trace_id == "trace-1"
+
+    await manager.handle_response(response())
+    assert future.result().reply_to == "request-1"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "field",
+    ["request_id", "expected_agent_id", "conversation_id", "trace_id"],
+)
+async def test_register_rejects_non_string_or_blank_correlation_identifiers(config, field):
+    manager = PendingRequestManager(config)
+    values = {
+        "request_id": "request-1",
+        "expected_agent_id": "supplier-agent",
+        "conversation_id": "conv-1",
+        "trace_id": "trace-1",
+    }
+    values[field] = "   "
+
+    with pytest.raises(ValueError, match=field):
+        manager.register(
+            values["request_id"],
+            expected_agent_id=values["expected_agent_id"],
+            conversation_id=values["conversation_id"],
+            trace_id=values["trace_id"],
+        )
+
+
+@pytest.mark.anyio
 async def test_late_or_unmatched_response_is_ignored(config):
     manager = PendingRequestManager(config)
     await manager.handle_response(response(reply_to="unknown-request"))
