@@ -75,6 +75,23 @@ class ProductCatalog:
                 result.append(sku)
         return sorted(result)
 
+    def explicit_skus(self, text: str) -> list[str]:
+        """SKU được nêu nguyên văn bằng mã (vd. "PHY-LAB-01"), không tính tên/alias."""
+        words = to_words(text)
+        return sorted(sku for sku in self.products if contains_phrase(words, sku))
+
+    def without_product_phrases(self, text: str, sku: str) -> str:
+        """Câu (dạng to_words) đã xóa SKU/tên/alias của `sku`.
+
+        Dùng trước khi trích số lượng, để số nằm trong tên sản phẩm (vd. "vật lý 1",
+        "USB 64GB") không bị đọc thành số lượng.
+        """
+        words = f" {to_words(text)} "
+        for phrase in sorted((to_words(p) for p in self.products[sku].phrases), key=len, reverse=True):
+            if phrase:
+                words = words.replace(f" {phrase} ", " ")
+        return words.strip()
+
     def overlap_scores(self, text: str) -> dict[str, int]:
         """Điểm gần đúng = số từ (không phải stopword) chung giữa câu và tên/alias."""
         text_tokens = set(to_words(text).split()) - STOPWORDS
