@@ -32,10 +32,12 @@ class ProcurementInfeasibleError(TV2BusinessError):
 
     def __init__(self, plan: ProcurementPlan, payload: dict[str, Any]) -> None:
         self.plan = plan
+        # Business fields stay at payload top level; error.details carries only diagnostics.
+        self.business_payload = dict(payload)
         super().__init__(
             error_code="NO_FEASIBLE_PROCUREMENT",
             message=f"Không có phương án thu mua khả thi cho {plan.product_id}: {plan.reason}",
-            details=payload,
+            details={"product_id": plan.product_id, "reason": plan.reason},
         )
 
 
