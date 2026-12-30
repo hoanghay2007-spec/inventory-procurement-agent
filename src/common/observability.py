@@ -9,6 +9,12 @@ class JsonFormatter(logging.Formatter):
     """Chuyển LogRecord thành một dòng JSON."""
 
     def format(self, record: logging.LogRecord) -> str:
+        exception_type = None
+        if record.exc_info and record.exc_info[0] is not None:
+            # Keep the exception class for diagnosis without exposing its message
+            # or traceback, which may contain request data or credentials.
+            exception_type = record.exc_info[0].__name__
+
         log_data: dict[str, Any] = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "level": record.levelname,
@@ -21,6 +27,7 @@ class JsonFormatter(logging.Formatter):
             "latency_ms": getattr(record, "latency_ms", None),
             "retry_count": getattr(record, "retry_count", 0),
             "error": getattr(record, "error", None),
+            "exception_type": exception_type,
             "operation": getattr(record, "operation", None),
             "agent_path": getattr(record, "agent_path", None),
             "http_status": getattr(record, "http_status", None),
