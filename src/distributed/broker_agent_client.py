@@ -95,9 +95,11 @@ class BrokerAgentClient:
             raise ValueError(
                 "conversation_id must be a non-empty string"
             )
+        conversation_id = conversation_id.strip()
 
         if not isinstance(trace_id, str) or not trace_id.strip():
             raise ValueError("trace_id must be a non-empty string")
+        trace_id = trace_id.strip()
 
         if target_agent_id is not None:
             if (
@@ -107,6 +109,7 @@ class BrokerAgentClient:
                 raise ValueError(
                     "target_agent_id must be a non-empty string"
                 )
+            target_agent_id = target_agent_id.strip()
 
         # 2. Validate effective timeout.
         effective_timeout = (
@@ -137,7 +140,8 @@ class BrokerAgentClient:
             providers = [
                 provider
                 for provider in providers
-                if provider.agent_id == target_agent_id
+                if isinstance(provider.agent_id, str)
+                and provider.agent_id.strip() == target_agent_id
             ]
 
         if not providers:
@@ -166,6 +170,7 @@ class BrokerAgentClient:
             raise BrokerInvocationError(
                 "Registry returned a provider with invalid agent_id"
             )
+        provider_agent_id = provider_agent_id.strip()
 
         # 5. Register pending request BEFORE sending.
         request_id = str(uuid4())
