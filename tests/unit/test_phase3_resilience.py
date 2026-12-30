@@ -5,7 +5,7 @@ import pytest
 
 from src.distributed.agent_client import AgentClient, AgentNotFoundError, AgentUnavailableError
 from src.distributed.config import Settings
-from src.distributed.registry import Provider, RegistryClient
+from src.distributed.registry import Provider, RegistryClient, RegistryError
 
 
 @pytest.fixture
@@ -177,3 +177,57 @@ async def test_provider_timeout_after_successful_discovery_fails_without_retry_w
 
     assert len(attempts) == 1
 
+
+
+@pytest.mark.anyio
+async def test_registry_discovery_normalizes_agent_card_fields(config):
+    payload = [
+        {
+            "agent_id": "  supplier-online  ",
+            "status": " online ",
+            "endpoint": " https://supplier.test/agent ",
+            "capabilities": [" get_supplier_offer "],
+        }
+    ]
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload)
+        )
+    )
+    registry = RegistryClient(config, http)
+    try:
+        providers = await registry.discover("get_supplier_offer")
+    finally:
+        await http.aclose()
+
+    assert providers == [
+        Provider(
+            agent_id="supplier-online",
+            status="ONLINE",
+            endpoint="https://supplier.test/agent",
+            capabilities=("get_supplier_offer",),
+        )
+    ]
+
+
+@pytest.mark.anyio
+async def test_registry_discovery_rejects_blank_capability_entries(config):
+    payload = [
+        {
+            "agent_id": "supplier-online",
+            "status": "ONLINE",
+            "endpoint": "https://supplier.test/agent",
+            "capabilities": ["   "],
+        }
+    ]
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload)
+        )
+    )
+    registry = RegistryClient(config, http)
+    try:
+        with pytest.raises(RegistryError, match="capabilities are invalid"):
+            await registry.discover("get_supplier_offer")
+    finally:
+        await http.aclose()
