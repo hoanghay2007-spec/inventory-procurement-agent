@@ -14,6 +14,7 @@ from src.inventory.service import (
     InventoryDataIntegrityError,
     ProductNotFoundError as InventoryProductNotFoundError,
 )
+from src.procurement.errors import TV2BusinessError
 from src.reservation.exceptions import (
     IdempotencyConflictError,
     InsufficientStockError,
@@ -35,6 +36,7 @@ def build_error_response(
     message: str,
     http_status: int = 400,
     details: dict[str, Any] | None = None,
+    business_payload: dict[str, Any] | None = None,
 ) -> JSONResponse:
     """Build the canonical Agent Response Envelope for application errors."""
     error_obj: dict[str, Any] = {
@@ -51,7 +53,7 @@ def build_error_response(
         reply_to=request.message_id,
         **{"from": AGENT_ID, "to": request.from_},
         status="ERROR",
-        payload={"error": error_obj},
+        payload={**(business_payload or {}), "error": error_obj},
     )
     return JSONResponse(
         status_code=http_status,
@@ -154,6 +156,15 @@ async def process_agent_message(
                 http_status=500,
             )
             error_code = "INTERNAL_ERROR"
+        except TV2BusinessError as exc:
+            response = build_error_response(
+                request,
+                exc.error_code,
+                exc.message,
+                details=exc.details,
+                business_payload=getattr(exc, "business_payload", None),
+            )
+            error_code = exc.error_code
         except ValueError:
             response = build_error_response(
                 request,
