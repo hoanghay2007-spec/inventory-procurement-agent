@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -191,7 +193,7 @@ async def test_agent_client_normalizes_target_and_correlation_fields():
     captured = {}
 
     async def handler(request):
-        body = request.json()
+        body = json.loads(request.content)
         captured["body"] = body
         captured["trace_header"] = request.headers["X-Trace-Id"]
         return httpx.Response(
