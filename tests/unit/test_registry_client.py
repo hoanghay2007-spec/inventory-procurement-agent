@@ -106,6 +106,27 @@ async def test_get_status_validates_agent_identity(config):
 
 
 @pytest.mark.anyio
+async def test_get_status_normalizes_agent_id_before_request_and_validation(config):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={
+            "agent_id": "team-02",
+            "status": "ONLINE",
+        })
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    registry = RegistryClient(config, http)
+    try:
+        status = await registry.get_status("  team-02  ")
+        assert status["agent_id"] == "team-02"
+        assert seen[0].url.path == "/v1/agents/team-02/status"
+    finally:
+        await http.aclose()
+
+
+@pytest.mark.anyio
 async def test_registry_unavailable_is_distinct_from_empty_result(config):
     http = httpx.AsyncClient(
         transport=httpx.MockTransport(
