@@ -172,3 +172,28 @@ The follow-up worker tests exercise three at-least-once edge cases:
 - Response handling succeeds but ACK fails: replaying the same Broker response invokes the response handler again. The response consumer must therefore be idempotent; `PendingRequestManager` ignores a response when its Future has already completed.
 
 These are deterministic local tests. They do not establish the Broker service's visibility timeout, lease, or redelivery timing. No production behavior or external Broker guarantee is inferred from AsyncMock.
+
+
+## 12. Runtime smoke evidence (2026-12-30)
+
+The following observations were supplied from an actual local Windows runtime session. They are kept separate from automated unit/integration tests and from real cross-team acceptance.
+
+| Check | Observed result | Evidence boundary |
+|---|---|---|
+| Local Agent health | `GET http://127.0.0.1:8010/health` returned HTTP 200 with `status=healthy` and `agent_id=inventory-agent-` | Local process health only |
+| Public tunnel health | Quick Tunnel `GET /health` returned HTTP 200 with the same healthy status and Agent ID | Public reachability at the time of the run; Quick Tunnel URL is ephemeral |
+| Registry lifecycle | Dashboard showed the Agent ONLINE and Companion logs reported heartbeat accepted | Registry registration/lease evidence at the time of the run |
+| Identity | Client Credentials authentication succeeded; token was received and scopes included `broker:send`, `broker:receive`, `broker:ack` | Identity authentication and scope grant; token value is intentionally not recorded |
+| Broker Send | Broker accepted a message addressed to `tin_tuc` and returned a message ID | Broker acceptance only; does not prove recipient processing |
+| Broker Receive | Authenticated receive returned an empty message list for `inventory-agent-` | Receive endpoint/auth path succeeded; no inbound delivery was observed |
+| Broker Worker polling | Runtime logs showed successful long-poll receive responses with zero messages and continued polling | Worker poll loop is active; no request/response round trip was demonstrated |
+
+### Interpretation
+
+- The local service, public health route, Registry lifecycle, Identity authentication and Broker send/receive access paths have runtime smoke evidence.
+- The Broker Send check targeted another Agent ID. The empty receive result for `inventory-agent-` is therefore not a failed delivery test and does not prove that another Agent can reach this Agent.
+- No Broker request was observed arriving at Inventory Agent, so request processing, response send, and receiver ACK have not been verified end-to-end against the deployed Broker.
+- No real partner Agent workflow or three-Agent trace has been executed. TV3-E11 and TV3-E12 remain BLOCKED until two partner Agents are online and their contracts are confirmed.
+- No Observability Infra collector/export has been demonstrated. The current evidence is structured application logs and trace-correlation fields, not centralized telemetry export.
+
+Do not publish credential contents, JWTs, Authorization headers, Registry ownership credentials, or client secrets in runtime evidence.
