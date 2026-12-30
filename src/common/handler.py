@@ -35,6 +35,10 @@ class RequestDispatcher:
             raise ValueError(f"Unsupported capability: {capability}")
         self._handlers[capability] = handler
 
+    def has_handler(self, capability: str) -> bool:
+        """True nếu capability đã có business handler (dùng để tránh đăng ký trùng/ghi đè)."""
+        return capability in self._handlers
+
     def unregister(self, capability: str) -> None:
         self._handlers.pop(capability, None)
 

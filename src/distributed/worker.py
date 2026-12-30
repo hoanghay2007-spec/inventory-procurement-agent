@@ -13,6 +13,7 @@ from src.common.observability import configure_logging
 from src.common.schemas import AgentRequest, AgentResponse
 from src.distributed.broker import BrokerClient
 from src.distributed.config import Settings, settings
+from src.procurement.errors import TV2BusinessError
 from src.inventory.service import (
     InventoryDataIntegrityError,
     ProductNotFoundError as InventoryProductNotFoundError,
@@ -39,6 +40,9 @@ def _terminal_error(
     exc: Exception,
 ) -> tuple[str, str, dict[str, Any]] | None:
     """Return a safe, canonical error tuple for non-retryable request errors."""
+    if isinstance(exc, TV2BusinessError):
+        return exc.error_code, exc.message, exc.details
+
     if isinstance(exc, (InventoryProductNotFoundError, ReservationProductNotFoundError)):
         details = getattr(exc, "details", None)
         if not details:
@@ -190,6 +194,7 @@ class BrokerWorker:
         error_code: str,
         message: str,
         details: dict[str, Any] | None = None,
+        business_payload: dict[str, Any] | None = None,
     ) -> None:
         error: dict[str, Any] = {
             "error_code": error_code,
@@ -205,7 +210,7 @@ class BrokerWorker:
             reply_to=request.message_id,
             **{"from": self.config.agent_id, "to": request.from_},
             status="ERROR",
-            payload={"error": error},
+            payload={**(business_payload or {}), "error": error},
         )
         await self.broker.send(
             to=request.from_,
@@ -308,6 +313,7 @@ class BrokerWorker:
                     error_code,
                     error_message,
                     error_details,
+                    getattr(exc, "business_payload", None),
                 )
                 # ACK success means the transport message was handled and a
                 # terminal application response was delivered, not business success.

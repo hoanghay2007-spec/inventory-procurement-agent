@@ -20,6 +20,7 @@ from src.distributed.pending_requests import PendingRequestManager
 from src.distributed.registry import RegistryClient
 from src.distributed.worker import BrokerWorker
 from src.inventory.database import get_db_session
+from src.procurement.handlers import register_tv2_handlers, unregister_tv2_handlers
 from src.reservation.handlers import register_tv4_handlers, unregister_tv4_handlers
 from src.reservation.service import ReservationService
 
@@ -37,6 +38,7 @@ async def lifespan(app: FastAPI):
     registry_client = None
     pending_requests = None
     tv4_registered = False
+    tv2_registered = False
 
     app.state.broker_worker = None
     app.state.broker_agent_client = None
@@ -46,9 +48,13 @@ async def lifespan(app: FastAPI):
         if os.getenv("DATABASE_URL", "").strip():
             register_tv4_handlers(dispatcher)
             tv4_registered = True
+            # TV2 cần check_availability / reserve_stock của TV4 qua Dispatcher, nên chỉ đăng ký
+            # khi TV4 đã đăng ký; nếu không, 3 capability TV2 vẫn rơi về MOCK như trước.
+            register_tv2_handlers(dispatcher)
+            tv2_registered = True
             expired_count = await asyncio.to_thread(_run_startup_expiration_sweep)
             logger.info(
-                "TV4 handlers registered and startup expiration sweep completed",
+                "TV4 and TV2 handlers registered and startup expiration sweep completed",
                 extra={
                     "event": "tv4_startup_completed",
                     "expired_reservations": expired_count,
@@ -133,6 +139,9 @@ async def lifespan(app: FastAPI):
                     "Broker Worker exited with an exception",
                     extra={"event": "broker_worker_failed"},
                 )
+
+        if tv2_registered:
+            unregister_tv2_handlers(dispatcher)
 
         if tv4_registered:
             unregister_tv4_handlers(dispatcher)
