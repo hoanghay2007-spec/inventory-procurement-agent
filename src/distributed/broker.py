@@ -232,6 +232,9 @@ class BrokerClient:
         if conversation_id is not None:
             body["conversation_id"] = conversation_id
 
+        if trace_id is not None:
+            body["trace_id"] = trace_id
+
         if reply_to is not None:
             body["reply_to"] = reply_to
 

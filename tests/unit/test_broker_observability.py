@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 
 import httpx
@@ -76,6 +77,11 @@ async def test_broker_send_receive_and_ack_emit_structured_operation_logs(caplog
 
     rendered = " ".join(JsonFormatter().format(record) for record in events)
     assert "sensitive-test-token" not in rendered
+    sent_body = json.loads(requests[0].content)
+    assert sent_body["trace_id"] == "trace-001"
+    assert sent_body["conversation_id"] == "conv-001"
+    assert sent_body["message_id"] == "out-001"
+    assert sent_body["reply_to"] == "in-001"
     assert all(request.headers["Authorization"] == "Bearer sensitive-test-token" for request in requests)
 
 
