@@ -58,3 +58,57 @@ async def test_identity_rejects_invalid_token_metadata(tmp_path, body):
             await identity.get_token()
     finally:
         await http.aclose()
+
+
+@pytest.mark.anyio
+async def test_identity_normalizes_access_token_whitespace(tmp_path):
+    config = make_settings(tmp_path)
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "access_token": "  jwt-normalized  ",
+                    "token_type": "Bearer",
+                    "expires_in": 300,
+                    "scope": "broker:send broker:receive broker:ack",
+                },
+            )
+        )
+    )
+    identity = IdentityTokenClient(config, http)
+    try:
+        assert await identity.get_token() == "jwt-normalized"
+    finally:
+        await http.aclose()
+
+
+@pytest.mark.anyio
+async def test_identity_coalesces_concurrent_token_requests(tmp_path):
+    import asyncio
+
+    config = make_settings(tmp_path)
+    calls = 0
+
+    async def handler(request):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.01)
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "shared-jwt",
+                "token_type": "Bearer",
+                "expires_in": 300,
+                "scope": "broker:send broker:receive broker:ack",
+            },
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    identity = IdentityTokenClient(config, http)
+    try:
+        tokens = await asyncio.gather(*(identity.get_token() for _ in range(12)))
+        assert tokens == ["shared-jwt"] * 12
+        assert calls == 1
+    finally:
+        await http.aclose()

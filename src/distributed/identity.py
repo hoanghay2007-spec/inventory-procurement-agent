@@ -82,6 +82,8 @@ class IdentityTokenClient:
                 token = body.get("access_token")
                 if not isinstance(token, str) or not token.strip():
                     raise IdentityError("Identity response is missing access_token")
+                # Bearer credentials must not retain accidental surrounding whitespace.
+                token = token.strip()
 
                 token_type = body.get("token_type")
                 if not isinstance(token_type, str) or token_type.lower() != "bearer":
