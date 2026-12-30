@@ -76,6 +76,13 @@ async def test_broker_send_receive_and_ack_emit_structured_operation_logs(caplog
 
     rendered = " ".join(JsonFormatter().format(record) for record in events)
     assert "sensitive-test-token" not in rendered
+    sent_envelope = requests[0].read()
+    import json
+    sent_body = json.loads(sent_envelope)
+    assert sent_body["trace_id"] == "trace-001"
+    assert sent_body["conversation_id"] == "conv-001"
+    assert sent_body["message_id"] == "out-001"
+    assert sent_body["reply_to"] == "in-001"
     assert all(request.headers["Authorization"] == "Bearer sensitive-test-token" for request in requests)
 
 
