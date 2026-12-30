@@ -32,3 +32,13 @@ def test_compare_classifies_safety():
     assert compare(clarify, {"type": "clarification", "reason": "AMBIGUOUS_DEADLINE"})[0] == "wrong_clarification"
     assert compare({**request, "deadline": "2026-12-11T17:00:00+07:00"},
                    {**request, "deadline": "2026-12-11T10:00:00Z"})[0] == "correct"   # cùng thời điểm
+
+
+def test_nearest_rank_percentile_boundaries():
+    from experiments.nlu_evaluation import _percentile
+
+    values = list(range(1, 101))
+    assert _percentile(values, 0) == 1
+    assert _percentile(values, 50) == 50
+    assert _percentile(values, 95) == 95
+    assert _percentile(values, 100) == 100
