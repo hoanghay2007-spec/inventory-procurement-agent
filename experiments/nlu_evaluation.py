@@ -81,8 +81,18 @@ def compare(expected: dict[str, Any], actual: dict[str, Any]) -> tuple[str, dict
 
 
 def _percentile(values: list[float], p: float) -> float:
+    """Nearest-rank percentile; p=0 returns the minimum observation."""
+    import math
+
+    if not values:
+        raise ValueError("percentile requires at least one observation")
+    if not 0 <= p <= 100:
+        raise ValueError("percentile p must be between 0 and 100")
     ordered = sorted(values)
-    return ordered[max(0, min(len(ordered) - 1, round(p / 100 * len(ordered) + 0.5) - 1))]
+    if p == 0:
+        return ordered[0]
+    rank = math.ceil((p / 100) * len(ordered))
+    return ordered[max(0, rank - 1)]
 
 
 def run_mode(mode: str, dataset: dict[str, Any], catalog: ProductCatalog, llm: Any = None) -> dict[str, Any]:
