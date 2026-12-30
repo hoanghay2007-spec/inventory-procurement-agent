@@ -170,14 +170,14 @@ async def test_broker_send_uses_documented_transport_envelope(tmp_path):
         assert request.headers["x-trace-id"] == "trace-001"
 
         assert set(body) == {
-            "message_id", "timestamp", "from", "to", "type", "payload"
+            "message_id", "timestamp", "from", "to", "type", "payload", "trace_id"
         }
         assert body["message_id"] == "msg-001"
         assert body["from"] == "inventory-agent"
         assert body["to"] == "supplier-agent"
         assert body["type"] == "request"
         assert body["payload"]["capability"] == "check_stock"
-        assert "trace_id" not in body
+        assert body["trace_id"] == "trace-001"
         assert "conversation_id" not in body
         assert "reply_to" not in body
     finally:
@@ -225,7 +225,7 @@ async def test_broker_send_includes_optional_correlation_metadata(tmp_path):
         assert body["type"] == "response"
         assert body["payload"] == {"status": "SUCCESS"}
 
-        assert "trace_id" not in body
+        assert body["trace_id"] == "trace-001"
         assert captured["request"].headers["x-trace-id"] == "trace-001"
 
     finally:
