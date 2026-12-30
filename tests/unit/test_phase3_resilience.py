@@ -177,3 +177,98 @@ async def test_provider_timeout_after_successful_discovery_fails_without_retry_w
 
     assert len(attempts) == 1
 
+
+
+
+@pytest.mark.anyio
+async def test_agent_client_normalizes_target_and_correlation_fields():
+    provider = Provider(
+        agent_id="supplier-provider",
+        status="ONLINE",
+        endpoint="https://provider.test/agent",
+        capabilities=("get_supplier_offer",),
+    )
+    captured = {}
+
+    async def handler(request):
+        body = request.json()
+        captured["body"] = body
+        captured["trace_header"] = request.headers["X-Trace-Id"]
+        return httpx.Response(
+            200,
+            json={
+                "message_id": "response-001",
+                "conversation_id": body["conversation_id"],
+                "trace_id": body["trace_id"],
+                "reply_to": body["message_id"],
+                "from": provider.agent_id,
+                "to": "inventory-agent",
+                "type": "response",
+                "status": "SUCCESS",
+                "payload": {"ok": True},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    ) as http:
+        agent = AgentClient(
+            registry=type(
+                "FakeRegistry",
+                (),
+                {"discover": lambda self, capability: _providers([provider])},
+            )(),
+            config=Settings(agent_id="inventory-agent"),
+            client=http,
+        )
+        result = await agent.invoke(
+            " get_supplier_offer ",
+            {"product_id": "PHY-LAB-01"},
+            conversation_id=" conv-001 ",
+            trace_id=" trace-001 ",
+            target_agent_id=" supplier-provider ",
+        )
+
+    assert captured["body"]["conversation_id"] == "conv-001"
+    assert captured["body"]["trace_id"] == "trace-001"
+    assert captured["body"]["payload"]["capability"] == "get_supplier_offer"
+    assert captured["trace_header"] == "trace-001"
+    assert result.conversation_id == "conv-001"
+    assert result.trace_id == "trace-001"
+
+
+@pytest.mark.anyio
+async def test_agent_client_rejects_whitespace_only_correlation_fields():
+    provider = Provider(
+        agent_id="supplier-provider",
+        status="ONLINE",
+        endpoint="https://provider.test/agent",
+        capabilities=("get_supplier_offer",),
+    )
+    http_attempts = []
+
+    async def handler(request):
+        http_attempts.append(request)
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    ) as http:
+        agent = AgentClient(
+            registry=type(
+                "FakeRegistry",
+                (),
+                {"discover": lambda self, capability: _providers([provider])},
+            )(),
+            config=Settings(agent_id="inventory-agent"),
+            client=http,
+        )
+        with pytest.raises(ValueError, match="conversation_id"):
+            await agent.invoke(
+                "get_supplier_offer",
+                {},
+                conversation_id="   ",
+                trace_id="trace-001",
+            )
+
+    assert http_attempts == []
