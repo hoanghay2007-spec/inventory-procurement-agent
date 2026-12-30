@@ -6,7 +6,7 @@ This document separates implemented TV3 code from integrations that cannot be co
 
 - Direct HTTP `POST /agent` and `GET /health`.
 - Shared Request Dispatcher used by both HTTP ingress and Broker Pull ingress.
-- Contract capability-name recognition with explicit mock responses until TV2/TV4 register business handlers.
+- Contract capability-name recognition with explicit mock responses only for capabilities that have no registered business handler.
 - Broker Pull send/receive/ACK client and worker.
 - Identity Client Credentials flow using the documented Identity endpoint, HTTP Basic agent_id/client_secret, resource and scopes.
 - Identity response validation for Bearer token type, positive expiry and all requested scopes.
@@ -30,7 +30,15 @@ Identity is conditionally integrated because the course infrastructure provides 
 
 ### Business capabilities
 
-The dispatcher currently returns `MOCK` for recognized capability names. TV2 owns AI, substitution and procurement handlers; TV4 owns inventory, reservation, transaction and persistent idempotency handlers. TV3 must not implement those business rules or persistence.
+Current runtime wiring (main, after PR #48 / S11):
+
+- TV4 registers inventory and reservation handlers when `DATABASE_URL` is configured.
+- TV2 registers `process_inventory_request`, `suggest_substitute`, and `build_procurement_plan` after TV4 registration under the same condition.
+- TV2 obtains availability and creates reservations through the shared Dispatcher; it does not access the Inventory database directly.
+- Unregistered capabilities may still return the explicit `MOCK` fallback. A passing local test suite proves the in-process registration and handler contracts, not real cross-team Agent communication.
+- TV2 currently uses `DatasetOfferSource` for deterministic demo/test supplier offers. `RemoteAgentOfferSource` is intentionally not implemented until a real Supplier Agent contract and partner access are confirmed.
+
+TV2 owns AI, substitution and procurement business logic; TV4 owns inventory, reservation, transaction and persistent idempotency. TV3 owns transport and distributed integration, not those business rules or persistence.
 
 ### Broker duplicate delivery
 
