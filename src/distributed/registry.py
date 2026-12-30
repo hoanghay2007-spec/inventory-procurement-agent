@@ -75,23 +75,34 @@ class RegistryClient:
 
             raw_capabilities = item.get("capabilities", [])
             if not isinstance(raw_capabilities, list) or not all(
-                isinstance(value, str) for value in raw_capabilities
+                isinstance(value, str) and value.strip()
+                for value in raw_capabilities
             ):
                 raise RegistryError("Registry provider capabilities are invalid")
 
+            normalized_agent_id = agent_id.strip()
+            normalized_status = status.strip().upper()
+            normalized_endpoint = endpoint.strip()
+            normalized_capabilities = tuple(
+                value.strip() for value in raw_capabilities
+            )
+
             # The API query is capability-filtered. If capabilities are
             # included in the card, independently verify the requested item.
-            if raw_capabilities and capability.strip() not in raw_capabilities:
+            if (
+                normalized_capabilities
+                and capability.strip() not in normalized_capabilities
+            ):
                 continue
-            if status.upper() != "ONLINE":
+            if normalized_status != "ONLINE":
                 continue
 
             providers.append(
                 Provider(
-                    agent_id=agent_id,
-                    status=status,
-                    endpoint=endpoint,
-                    capabilities=tuple(raw_capabilities),
+                    agent_id=normalized_agent_id,
+                    status=normalized_status,
+                    endpoint=normalized_endpoint,
+                    capabilities=normalized_capabilities,
                 )
             )
         return providers
