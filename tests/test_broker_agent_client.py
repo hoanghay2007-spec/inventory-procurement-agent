@@ -133,3 +133,53 @@ async def test_invoke_rejects_side_effect_without_idempotency_key():
 
     registry.discover.assert_not_awaited()
     broker.send.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_invoke_normalizes_correlation_ids_before_send_and_registration():
+    config = Settings(
+        agent_id="inventory-agent",
+        broker_url="https://broker.example",
+        request_timeout=1,
+    )
+    registry = AsyncMock()
+    registry.discover = AsyncMock(return_value=[
+        Provider(
+            agent_id=" supplier-agent ",
+            status="ONLINE",
+            endpoint="https://pull.invalid",
+            capabilities=("get_offer",),
+        )
+    ])
+    broker = AsyncMock()
+    pending = PendingRequestManager(config)
+
+    async def resolve_after_send(**kwargs):
+        await pending.handle_response({
+            "message_id": "response-normalized",
+            "conversation_id": kwargs["conversation_id"],
+            "trace_id": kwargs["trace_id"],
+            "reply_to": kwargs["message_id"],
+            "from": kwargs["to"],
+            "to": "inventory-agent",
+            "type": "response",
+            "payload": {"offer": "OK"},
+        })
+
+    broker.send.side_effect = resolve_after_send
+    client = BrokerAgentClient(registry, broker, pending, config)
+
+    result = await client.invoke(
+        "get_offer",
+        {"sku": "SKU-1"},
+        conversation_id="  conv-normalized  ",
+        trace_id="  trace-normalized  ",
+        target_agent_id=" supplier-agent ",
+    )
+
+    sent = broker.send.await_args.kwargs
+    assert sent["to"] == "supplier-agent"
+    assert sent["conversation_id"] == "conv-normalized"
+    assert sent["trace_id"] == "trace-normalized"
+    assert result.reply_to == sent["message_id"]
+    assert pending._pending == {}
