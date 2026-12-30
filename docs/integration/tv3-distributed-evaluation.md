@@ -57,9 +57,9 @@ Use the following matrix for repeatable evaluation. Record actual output; do not
 | TV3-E03 | Retry transient 503 | Provider returns 503 then valid response; key supplied | At most two retries; same key/trace/conversation; new message_id per attempt | Automated test exists |
 | TV3-E04 | Retry exhaustion | Provider returns 503 for all attempts; key supplied | Three total attempts; bounded backoff; terminal failure | Automated test exists |
 | TV3-E05 | Terminal HTTP rejection | Provider returns non-retryable 4xx | No retry; protocol error | Automated test exists |
-| TV3-E06 | Invalid response | Provider returns invalid JSON or mismatched correlation fields | Reject response; failure event; do not log response body | Partial automated coverage; add explicit correlation tests if absent |
+| TV3-E06 | Invalid response | Provider returns invalid JSON or mismatched correlation fields | Reject response; failure event; do not log response body | Automated correlation tests cover invalid JSON and mismatched reply_to, conversation_id, trace_id, sender and recipient |
 | TV3-E07 | Registry unavailable | Discovery raises RegistryError | Invocation fails safely; failure event | Automated test exists |
-| TV3-E08 | Broker duplicate delivery | First ACK fails; same request is delivered again | Receiver reprocesses transport message; TV4 durable idempotency prevents duplicate business side effect | Local integration test exists |
+| TV3-E08 | Broker duplicate delivery | First ACK fails; same request is delivered again | Receiver reprocesses transport message; TV4 durable idempotency prevents duplicate business side effect | Worker test and local DB integration test exist |
 | TV3-E09 | Broker transient send failure | Response send fails | No ACK; message remains eligible for redelivery | Worker unit test exists |
 | TV3-E10 | Trace reconstruction | Correlate Direct HTTP and Broker events by trace_id/conversation_id | Agent path and message lifecycle can be reconstructed | Log field tests exist; end-to-end external trace not yet evidenced |
 | TV3-E11 | Real partner offline/timeout | Real partner Agent is unavailable | Bounded timeout/retry and useful error/partial result | BLOCKED: requires partner |
@@ -134,6 +134,8 @@ Additional worker tests cover the response-consumer boundary:
 - If the response handler raises a transient exception, the worker does not ACK the Broker message. This leaves the message eligible for Broker redelivery.
 - If the response handler completes successfully, ACK is invoked only after the handler has finished processing.
 - The ACK call carries the original message Trace ID.
+- If no response handler is configured, the current worker terminally ACKs and discards the response. A deployment that needs request/response correlation must inject the PendingRequestManager response handler.
+- If response handling succeeds but ACK fails, a redelivery may invoke the handler again; response handling must be replay-tolerant.
 
 These tests use AsyncMock and deterministic scheduling. They validate ACK ordering and failure semantics, not the Broker service's actual redelivery timing or delivery guarantees.
 
