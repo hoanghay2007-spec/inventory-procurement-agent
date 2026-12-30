@@ -158,7 +158,6 @@ class PendingRequestManager:
         # register() stores normalized request IDs; normalize the response
         # correlation key before lookup so harmless surrounding whitespace
         # cannot turn a valid response into an unmatched/ACKed message.
-        reply_to = reply_to.strip()
         reply_to = self._normalize_request_id(reply_to)
         pending = self._pending.get(reply_to)
 
