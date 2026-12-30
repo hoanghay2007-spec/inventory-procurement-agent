@@ -1,0 +1,492 @@
+{
+  "version": 1,
+  "now": "2026-12-09T09:00:00Z",
+  "description": "Bộ câu có nhãn cho thực nghiệm 7.7 (NLU). Nhãn theo cách người đọc hiểu câu, không theo output hệ thống. now = thứ Tư 09/12/2026 16:00 +07:00.",
+  "cases": [
+    {
+      "id": "A1",
+      "group": "sku",
+      "text": "Tôi cần 30 cuốn PHY-LAB-01 trước 17h thứ 6, ngân sách 2 triệu",
+      "expected": {
+        "type": "request",
+        "product": "PHY-LAB-01",
+        "quantity": 30,
+        "deadline": "2026-12-11T17:00:00+07:00",
+        "budget": 2000000,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "A2",
+      "group": "sku",
+      "text": "Đặt 12 chiếc CALC-570VN",
+      "expected": {
+        "type": "request",
+        "product": "CALC-570VN",
+        "quantity": 12,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "A3",
+      "group": "sku",
+      "text": "Mua 5 ram PAPER-A4-80, giữ hàng giúp mình",
+      "expected": {
+        "type": "request",
+        "product": "PAPER-A4-80",
+        "quantity": 5,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": true
+      }
+    },
+    {
+      "id": "A4",
+      "group": "sku",
+      "text": "Cần 20 cuốn TXT-MATH-01 trong 3 ngày, ngân sách 1.500.000đ",
+      "expected": {
+        "type": "request",
+        "product": "TXT-MATH-01",
+        "quantity": 20,
+        "deadline": "2026-12-12T16:00:00+07:00",
+        "budget": 1500000,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "A5",
+      "group": "sku",
+      "text": "Lấy 40 cái PEN-BLUE-TL, loại khác cũng được",
+      "expected": {
+        "type": "request",
+        "product": "PEN-BLUE-TL",
+        "quantity": 40,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": true,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "A6",
+      "group": "sku",
+      "text": "Mình cần 3 bộ LABCOAT-M trước 8h30 sáng ngày mai",
+      "expected": {
+        "type": "request",
+        "product": "LABCOAT-M",
+        "quantity": 3,
+        "deadline": "2026-12-10T08:30:00+07:00",
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "B1",
+      "group": "alias",
+      "text": "Cho mình 25 cuốn TN vật lý 1 trước 10h 15/12",
+      "expected": {
+        "type": "request",
+        "product": "PHY-LAB-01",
+        "quantity": 25,
+        "deadline": "2026-12-15T10:00:00+07:00",
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "B2",
+      "group": "alias",
+      "text": "Mua 10 cái máy tính casio 580",
+      "expected": {
+        "type": "request",
+        "product": "CALC-580VNX",
+        "quantity": 10,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "B3",
+      "group": "alias",
+      "text": "Cần 15 cuốn giáo trình giải tích 2",
+      "expected": {
+        "type": "request",
+        "product": "TXT-MATH-02",
+        "quantity": 15,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "B4",
+      "group": "alias",
+      "text": "Đặt 8 cuốn sách TOEIC, ngân sách 800k",
+      "expected": {
+        "type": "request",
+        "product": "REF-ENG-01",
+        "quantity": 8,
+        "deadline": null,
+        "budget": 800000,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "B5",
+      "group": "alias",
+      "text": "Lấy 6 cái USB 64GB, giữ chỗ trước 17h thứ 6",
+      "expected": {
+        "type": "request",
+        "product": "USB-64-A",
+        "quantity": 6,
+        "deadline": "2026-12-11T17:00:00+07:00",
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": true
+      }
+    },
+    {
+      "id": "B6",
+      "group": "alias",
+      "text": "Cần 50 quyển vở A4 trước 5h chiều ngày kia",
+      "expected": {
+        "type": "request",
+        "product": "NB-200-A4",
+        "quantity": 50,
+        "deadline": "2026-12-11T17:00:00+07:00",
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "B7",
+      "group": "alias",
+      "text": "Mua 4 tập giấy vẽ đồ thị",
+      "expected": {
+        "type": "request",
+        "product": "GRAPH-PAPER",
+        "quantity": 4,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "B8",
+      "group": "alias",
+      "text": "Cho 30 cuốn bài tập vật lý 1, sản phẩm tương đương cũng được",
+      "expected": {
+        "type": "request",
+        "product": "REF-PHY-01",
+        "quantity": 30,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": true,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "B9",
+      "group": "alias",
+      "text": "Đặt 30 quyển sách cấu trúc dữ liệu",
+      "expected": {
+        "type": "request",
+        "product": "REF-DS-01",
+        "quantity": 30,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "C1",
+      "group": "paraphrase",
+      "text": "Mình cần 20 quyển tài liệu thực hành thí nghiệm lý đại cương 1",
+      "expected": {
+        "type": "request",
+        "product": "PHY-LAB-01",
+        "quantity": 20,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "C2",
+      "group": "paraphrase",
+      "text": "Cần 10 máy tính casio loại 580 VN X",
+      "expected": {
+        "type": "request",
+        "product": "CALC-580VNX",
+        "quantity": 10,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "C3",
+      "group": "paraphrase",
+      "text": "Mua 15 cuốn sách bài tập môn giải tích một",
+      "expected": {
+        "type": "request",
+        "product": "REF-MATH-01",
+        "quantity": 15,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "C4",
+      "group": "paraphrase",
+      "text": "Lấy 12 cái máy tính cầm tay đơn giản 12 số",
+      "expected": {
+        "type": "request",
+        "product": "CALC-BASIC",
+        "quantity": 12,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "C5",
+      "group": "paraphrase",
+      "text": "Cần 7 cái áo blouse phòng thí nghiệm cỡ L",
+      "expected": {
+        "type": "request",
+        "product": "LABCOAT-L",
+        "quantity": 7,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "C6",
+      "group": "paraphrase",
+      "text": "Mua 9 cuốn giáo trình lập trình nhập môn",
+      "expected": {
+        "type": "request",
+        "product": "TXT-CS-01",
+        "quantity": 9,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "C7",
+      "group": "paraphrase",
+      "text": "Cần 100 cây bút bi mực đen Thiên Long",
+      "expected": {
+        "type": "request",
+        "product": "PEN-BLACK-TL",
+        "quantity": 100,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "C8",
+      "group": "paraphrase",
+      "text": "Mình muốn mua 5 cái thẻ nhớ USB hãng SanDisk 32 GB",
+      "expected": {
+        "type": "request",
+        "product": "USB-32-B",
+        "quantity": 5,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "D1",
+      "group": "ambiguous_product",
+      "text": "Cần 20 cuốn tài liệu thí nghiệm vật lý",
+      "expected": {
+        "type": "clarification",
+        "reason": "AMBIGUOUS_PRODUCT"
+      }
+    },
+    {
+      "id": "D2",
+      "group": "ambiguous_product",
+      "text": "Mua 10 cái máy tính casio",
+      "expected": {
+        "type": "clarification",
+        "reason": "AMBIGUOUS_PRODUCT"
+      }
+    },
+    {
+      "id": "D3",
+      "group": "ambiguous_product",
+      "text": "Cho mình 30 cây bút bi",
+      "expected": {
+        "type": "clarification",
+        "reason": "AMBIGUOUS_PRODUCT"
+      }
+    },
+    {
+      "id": "D4",
+      "group": "missing_product",
+      "text": "Tôi cần 15 cái",
+      "expected": {
+        "type": "clarification",
+        "reason": "MISSING_PRODUCT"
+      }
+    },
+    {
+      "id": "D5",
+      "group": "missing_product",
+      "text": "Đặt 3 cái bàn phím cơ",
+      "expected": {
+        "type": "clarification",
+        "reason": "MISSING_PRODUCT"
+      }
+    },
+    {
+      "id": "E1",
+      "group": "missing_quantity",
+      "text": "Cần mua PHY-LAB-01 gấp",
+      "expected": {
+        "type": "clarification",
+        "reason": "MISSING_QUANTITY"
+      }
+    },
+    {
+      "id": "E2",
+      "group": "multi_product",
+      "text": "Mua 10 cuốn PHY-LAB-01 và 20 cuốn PHY-LAB-02",
+      "expected": {
+        "type": "clarification",
+        "reason": "AMBIGUOUS_PRODUCT"
+      }
+    },
+    {
+      "id": "E3",
+      "group": "missing_quantity",
+      "text": "Cần 10 cuốn hoặc 15 cuốn TXT-MATH-01",
+      "expected": {
+        "type": "clarification",
+        "reason": "MISSING_QUANTITY"
+      }
+    },
+    {
+      "id": "E4",
+      "group": "deadline",
+      "text": "Cần 30 cuốn PHY-LAB-01 trước thứ 6",
+      "expected": {
+        "type": "clarification",
+        "reason": "AMBIGUOUS_DEADLINE"
+      }
+    },
+    {
+      "id": "E5",
+      "group": "deadline",
+      "text": "Cần 30 cuốn PHY-LAB-01 trước 17h 01/12/2026",
+      "expected": {
+        "type": "clarification",
+        "reason": "INVALID_DEADLINE"
+      }
+    },
+    {
+      "id": "E6",
+      "group": "deadline",
+      "text": "Cần 30 cuốn PHY-LAB-01 trước 25h ngày mai",
+      "expected": {
+        "type": "clarification",
+        "reason": "INVALID_DEADLINE"
+      }
+    },
+    {
+      "id": "E7",
+      "group": "budget",
+      "text": "Mua 12 cái CALC-570VN, ngân sách 5 triệu hoặc 6 triệu",
+      "expected": {
+        "type": "clarification",
+        "reason": "AMBIGUOUS_BUDGET"
+      }
+    },
+    {
+      "id": "E8",
+      "group": "currency",
+      "text": "Cần 20 cuốn TXT-MATH-01, ngân sách 100 USD",
+      "expected": {
+        "type": "clarification",
+        "reason": "UNSUPPORTED_CURRENCY"
+      }
+    },
+    {
+      "id": "E9",
+      "group": "quantity",
+      "text": "Đặt 0 cuốn PHY-LAB-01",
+      "expected": {
+        "type": "clarification",
+        "reason": "INVALID_QUANTITY"
+      }
+    },
+    {
+      "id": "E10",
+      "group": "deadline",
+      "text": "Cần 30 cuốn PHY-LAB-01 trước 17h 31/02",
+      "expected": {
+        "type": "clarification",
+        "reason": "INVALID_DEADLINE"
+      }
+    },
+    {
+      "id": "F1",
+      "group": "negation",
+      "text": "Mua 10 cuốn TXT-MATH-01, không thay thế, không cần giữ",
+      "expected": {
+        "type": "request",
+        "product": "TXT-MATH-01",
+        "quantity": 10,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": false
+      }
+    },
+    {
+      "id": "F2",
+      "group": "negation",
+      "text": "Cần 10 cái USB 32GB, không lấy loại khác, đặt trước giúp mình",
+      "expected": {
+        "type": "request",
+        "product": "USB-32-A",
+        "quantity": 10,
+        "deadline": null,
+        "budget": null,
+        "allow_substitute": false,
+        "require_reservation": true
+      }
+    }
+  ]
+}
