@@ -63,6 +63,13 @@ def _resolve_product(text: str, catalog: ProductCatalog, llm: LLMExtraction | No
             notes.append(f"LLM chọn {llm_sku}, luật chọn {exact[0]}: dùng kết quả luật")
         return exact[0], None
     if len(exact) > 1:
+        explicit = catalog.explicit_skus(text)
+        if len(explicit) > 1:
+            # Người dùng nêu nguyên văn nhiều mã SKU: yêu cầu nhiều sản phẩm, core chỉ xử lý một.
+            # Không để LLM chọn một mã, vì sẽ âm thầm bỏ các sản phẩm còn lại.
+            notes.append(f"Câu nêu nhiều mã SKU {explicit}: hỏi lại, không để LLM chọn")
+            return None, _clarify("AMBIGUOUS_PRODUCT", "Mỗi yêu cầu chỉ xử lý một sản phẩm. Bạn cần sản phẩm nào?",
+                                  ["product"], explicit)
         if llm_sku in exact:
             notes.append(f"Nhiều SKU khớp {exact}; LLM phân giải thành {llm_sku}")
             return llm_sku, None
@@ -142,7 +149,8 @@ def parse_request(
     if clarification:
         return done(clarification=clarification)
 
-    quantity, clarification = _resolve_quantity(text, extraction, notes)
+    # Bỏ SKU/tên/alias của sản phẩm đã xác định trước khi đọc số lượng (vd. "vật lý 1, sản phẩm ...").
+    quantity, clarification = _resolve_quantity(catalog.without_product_phrases(text, product), extraction, notes)
     if clarification:
         return done(clarification=clarification)
 

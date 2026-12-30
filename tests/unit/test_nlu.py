@@ -278,3 +278,46 @@ def test_multiple_quantities_always_ask_clarification_even_if_llm_selects_one():
     assert r.request is None
     assert r.clarification.reason == "MISSING_QUANTITY"
     assert r.clarification.missing_fields == ["quantity"]
+
+
+# ---------- Lỗi phát hiện từ thực nghiệm 7.7 ----------
+
+def test_number_inside_product_alias_is_not_a_quantity():
+    """B8: "vật lý 1, sản phẩm" từng bị đọc thành số lượng 1 (vì "sản phẩm" là đơn vị đếm)."""
+    req = nlu("Cho 30 cuốn bài tập vật lý 1, sản phẩm tương đương cũng được").request
+    assert (req.product, req.quantity, req.allow_substitute) == ("REF-PHY-01", 30, True)
+
+
+@pytest.mark.parametrize("text,product,quantity", [
+    ("Lấy 6 cái USB 64GB", "USB-64-A", 6),
+    ("Cần 200 quyển vở 200 trang", "NB-200-A4", 200),
+    ("Mua 32 cái USB 32GB", "USB-32-A", 32),
+    ("Tôi cần 30 cuốn PHY-LAB-01", "PHY-LAB-01", 30),
+])
+def test_quantity_still_read_when_product_name_has_numbers(text, product, quantity):
+    req = nlu(text).request
+    assert (req.product, req.quantity) == (product, quantity)
+
+
+def test_product_without_quantity_still_asks_quantity():
+    assert nlu("Cho mình TN vật lý 1").clarification.reason == "MISSING_QUANTITY"
+
+
+@pytest.mark.parametrize("text", [
+    "Mua 10 cuốn PHY-LAB-01 và PHY-LAB-02",
+    "Mua 10 cuốn PHY-LAB-01 và 20 cuốn PHY-LAB-02",
+])
+def test_several_explicit_skus_always_ask_even_if_llm_picks_one(text):
+    """E2: LLM không được chọn một mã khi người dùng nêu nhiều mã (sẽ bỏ mất sản phẩm còn lại)."""
+    llm = FakeLLM({"product_sku": "PHY-LAB-01", "quantity": 10})
+    r = nlu(text, llm=llm, use_llm=True)
+    assert r.request is None
+    assert r.clarification.reason == "AMBIGUOUS_PRODUCT"
+    assert r.clarification.candidates == ["PHY-LAB-01", "PHY-LAB-02"]
+
+
+def test_overlapping_aliases_can_still_be_resolved_by_llm():
+    """Alias chung ("máy tính khoa học") chồng alias cụ thể ("fx-580"): vẫn cho LLM phân giải."""
+    r = nlu("Cần 5 máy tính khoa học fx-580", llm=FakeLLM({"product_sku": "CALC-580VNX"}), use_llm=True)
+    assert r.request.product == "CALC-580VNX" and r.request.quantity == 5
+    assert nlu("Cần 5 máy tính khoa học fx-580").clarification.reason == "AMBIGUOUS_PRODUCT"   # không LLM: hỏi lại
