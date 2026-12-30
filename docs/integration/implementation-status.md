@@ -38,6 +38,11 @@ The worker sends the response before ACK, as required by the Broker contract. If
 
 ## Operational caveats
 
-- Broker Pull response messages require an injected response handler. Without one, they remain unacknowledged rather than being silently discarded.
+- Broker HTTP 202 means the Broker accepted a message; it does not prove recipient processing.
+
+- A response message is passed to the injected response handler when one is configured; the worker ACKs only after that handler completes successfully.
+- If the response handler raises, the worker does not ACK, leaving the message eligible for Broker redelivery.
+- If no response handler is configured, the current worker treats the response as a terminal discard and ACKs it successfully. Deployments that expect request/response correlation must inject the PendingRequestManager response handler; otherwise the response is lost to that consumer after ACK.
+- ACK failure after successful response handling can cause the response handler to run again on redelivery. The response handler must tolerate replay.
 - A Broker `failed` ACK and unacknowledged-message redelivery behavior must follow the deployed Broker policy.
 - Registry availability and stale Agent Cards remain runtime risks; discovery does not guarantee the remote endpoint remains reachable. The caller must still use bounded HTTP timeouts and handle provider unavailability.
