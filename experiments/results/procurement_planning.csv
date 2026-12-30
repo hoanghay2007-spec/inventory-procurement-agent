@@ -1,0 +1,19 @@
+﻿case_id,group,tags,input_offers,expected_feasible,actual_feasible,expected_selected,actual_selected,expected_total_cost,actual_total_cost,expected_reason,actual_reason,correct,order_invariant,explainable,p50_ms,p95_ms
+SC1,dataset,multiple_offers insufficient_stock missed_deadline over_budget stale_offer,5,True,True,supplier-A,supplier-A,780000,780000,,,True,True,True,0.4107,0.9459
+SC2,dataset,tie_condition,3,True,True,supplier-B,supplier-B,1300000,1300000,,,True,True,True,0.2107,0.433
+SC3,dataset,stale_offer,2,False,False,,,,,ALL_OFFERS_STALE,ALL_OFFERS_STALE,True,True,True,0.1759,0.2544
+SC4,dataset,mixed_constraints,5,False,False,,,,,NO_SUPPLIER_MEETS_ALL_CONSTRAINTS,NO_SUPPLIER_MEETS_ALL_CONSTRAINTS,True,True,True,0.3647,0.7981
+SC5,dataset,no_offers,0,False,False,,,,,NO_OFFERS,NO_OFFERS,True,True,True,0.0332,0.0541
+SC6,dataset,future_timestamp,5,True,True,supplier-B,supplier-B,588000,588000,,,True,True,True,0.2912,0.7691
+SC7,dataset,duplicate,3,True,True,supplier-D,supplier-D,732000,732000,,,True,True,True,0.222,1.0494
+SC8,dataset,conflict,3,True,True,supplier-C,supplier-C,1600000,1600000,,,True,True,True,0.2118,0.4046
+SC9,dataset,superseded,3,True,True,supplier-E,supplier-E,7200000,7200000,,,True,True,True,0.2535,1.9769
+SC10,dataset,boundary_deadline,2,True,True,supplier-A,supplier-A,969000,969000,,,True,True,True,0.2032,0.5531
+INV1_negative_price,invalid_offer,invalid_offer,2,True,True,supplier-OK,supplier-OK,,,,,True,True,True,0.1769,0.246
+INV2_zero_price,invalid_offer,invalid_offer,2,True,True,supplier-OK,supplier-OK,,,,,True,True,True,0.1834,0.2651
+INV3_price_as_string,invalid_offer,invalid_offer,2,True,True,supplier-OK,supplier-OK,,,,,True,True,True,0.179,0.2845
+INV4_float_stock,invalid_offer,invalid_offer,2,True,True,supplier-OK,supplier-OK,,,,,True,True,True,0.1682,0.3458
+INV5_missing_TTL,invalid_offer,invalid_offer,2,True,True,supplier-OK,supplier-OK,,,,,True,True,True,0.0525,0.3848
+INV6_naive_timestamp,invalid_offer,invalid_offer,2,True,True,supplier-OK,supplier-OK,,,,,True,True,True,0.0615,0.2065
+INV7_legacy_field_names,invalid_offer,invalid_offer,2,True,True,supplier-OK,supplier-OK,,,,,True,True,True,0.0704,0.1047
+INV8_not_an_object,invalid_offer,invalid_offer,2,True,True,supplier-OK,supplier-OK,,,,,True,True,True,0.0278,0.1102

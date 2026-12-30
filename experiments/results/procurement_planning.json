@@ -1,0 +1,918 @@
+{
+  "experiment": "7.8 Procurement Planning",
+  "now": "2026-12-09T09:00:00+00:00",
+  "dataset_version": "2.1",
+  "settings": {
+    "permutations": 50,
+    "repeats": 1000,
+    "seed": 42
+  },
+  "environment": {
+    "python": "3.12.7",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "summary": {
+    "cases": 18,
+    "correct": 18,
+    "order_invariant": 18,
+    "explainable": 18,
+    "correct_rate": 1.0,
+    "worst_case_p95_latency_ms": 1.9769000355154276,
+    "coverage": {
+      "multiple_offers": [
+        "SC1"
+      ],
+      "insufficient_stock": [
+        "SC1"
+      ],
+      "missed_deadline": [
+        "SC1"
+      ],
+      "over_budget": [
+        "SC1"
+      ],
+      "stale_offer": [
+        "SC1",
+        "SC3"
+      ],
+      "tie_condition": [
+        "SC2"
+      ],
+      "mixed_constraints": [
+        "SC4"
+      ],
+      "no_offers": [
+        "SC5"
+      ],
+      "future_timestamp": [
+        "SC6"
+      ],
+      "duplicate": [
+        "SC7"
+      ],
+      "conflict": [
+        "SC8"
+      ],
+      "superseded": [
+        "SC9"
+      ],
+      "boundary_deadline": [
+        "SC10"
+      ],
+      "invalid_offer": [
+        "INV1_negative_price",
+        "INV2_zero_price",
+        "INV3_price_as_string",
+        "INV4_float_stock",
+        "INV5_missing_TTL",
+        "INV6_naive_timestamp",
+        "INV7_legacy_field_names",
+        "INV8_not_an_object"
+      ]
+    },
+    "failed_cases": []
+  },
+  "cases": [
+    {
+      "case_id": "SC1",
+      "group": "dataset",
+      "tags": [
+        "multiple_offers",
+        "insufficient_stock",
+        "missed_deadline",
+        "over_budget",
+        "stale_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 5,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-A",
+        "total_cost": 780000,
+        "rejected": {
+          "supplier-B": [
+            "INSUFFICIENT_STOCK"
+          ],
+          "supplier-C": [
+            "MISSES_DEADLINE"
+          ],
+          "supplier-D": [
+            "STALE_OFFER"
+          ],
+          "supplier-E": [
+            "OVER_BUDGET"
+          ]
+        }
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-A",
+        "total_cost": 780000,
+        "reason": null,
+        "rejected": [
+          [
+            "supplier-B",
+            [
+              "INSUFFICIENT_STOCK"
+            ]
+          ],
+          [
+            "supplier-C",
+            [
+              "MISSES_DEADLINE"
+            ]
+          ],
+          [
+            "supplier-D",
+            [
+              "STALE_OFFER"
+            ]
+          ],
+          [
+            "supplier-E",
+            [
+              "OVER_BUDGET"
+            ]
+          ]
+        ]
+      },
+      "checks": {
+        "feasible": true,
+        "selected_supplier": true,
+        "total_cost": true,
+        "rejected:supplier-B": true,
+        "rejected:supplier-C": true,
+        "rejected:supplier-D": true,
+        "rejected:supplier-E": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.41069998405873775,
+        "p95": 0.9458998683840036,
+        "max": 2.946200082078576,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC2",
+      "group": "dataset",
+      "tags": [
+        "tie_condition"
+      ],
+      "product_id": "PHY-LAB-02",
+      "input_offers": 3,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-B",
+        "total_cost": 1300000
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-B",
+        "total_cost": 1300000,
+        "reason": null,
+        "rejected": []
+      },
+      "checks": {
+        "feasible": true,
+        "selected_supplier": true,
+        "total_cost": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.2106999745592475,
+        "p95": 0.4330000374466181,
+        "max": 1.2153999414294958,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC3",
+      "group": "dataset",
+      "tags": [
+        "stale_offer"
+      ],
+      "product_id": "PHY-LAB-03",
+      "input_offers": 2,
+      "expected": {
+        "feasible": false,
+        "reason": "ALL_OFFERS_STALE"
+      },
+      "actual": {
+        "feasible": false,
+        "selected_supplier": null,
+        "total_cost": null,
+        "reason": "ALL_OFFERS_STALE",
+        "rejected": [
+          [
+            "supplier-A",
+            [
+              "STALE_OFFER"
+            ]
+          ],
+          [
+            "supplier-B",
+            [
+              "STALE_OFFER"
+            ]
+          ]
+        ]
+      },
+      "checks": {
+        "feasible": true,
+        "reason": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.17589994240552187,
+        "p95": 0.25439984165132046,
+        "max": 1.2113999109715223,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC4",
+      "group": "dataset",
+      "tags": [
+        "mixed_constraints"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 5,
+      "expected": {
+        "feasible": false,
+        "reason": "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS"
+      },
+      "actual": {
+        "feasible": false,
+        "selected_supplier": null,
+        "total_cost": null,
+        "reason": "NO_SUPPLIER_MEETS_ALL_CONSTRAINTS",
+        "rejected": [
+          [
+            "supplier-A",
+            [
+              "MISSES_DEADLINE"
+            ]
+          ],
+          [
+            "supplier-B",
+            [
+              "INSUFFICIENT_STOCK"
+            ]
+          ],
+          [
+            "supplier-C",
+            [
+              "MISSES_DEADLINE"
+            ]
+          ],
+          [
+            "supplier-D",
+            [
+              "STALE_OFFER"
+            ]
+          ],
+          [
+            "supplier-E",
+            [
+              "OVER_BUDGET"
+            ]
+          ]
+        ]
+      },
+      "checks": {
+        "feasible": true,
+        "reason": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.36470009945333004,
+        "p95": 0.7981001399457455,
+        "max": 2.3381998762488365,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC5",
+      "group": "dataset",
+      "tags": [
+        "no_offers"
+      ],
+      "product_id": "LABCOAT-L",
+      "input_offers": 0,
+      "expected": {
+        "feasible": false,
+        "reason": "NO_OFFERS"
+      },
+      "actual": {
+        "feasible": false,
+        "selected_supplier": null,
+        "total_cost": null,
+        "reason": "NO_OFFERS",
+        "rejected": []
+      },
+      "checks": {
+        "feasible": true,
+        "reason": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.03320001997053623,
+        "p95": 0.054099829867482185,
+        "max": 2.9009999707341194,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC6",
+      "group": "dataset",
+      "tags": [
+        "future_timestamp"
+      ],
+      "product_id": "REF-PHY-01",
+      "input_offers": 5,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-B",
+        "total_cost": 588000,
+        "rejected": {
+          "supplier-D": [
+            "FUTURE_TIMESTAMP"
+          ],
+          "supplier-E": [
+            "FUTURE_TIMESTAMP"
+          ]
+        },
+        "not_rejected": [
+          "supplier-A",
+          "supplier-C"
+        ]
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-B",
+        "total_cost": 588000,
+        "reason": null,
+        "rejected": [
+          [
+            "supplier-D",
+            [
+              "FUTURE_TIMESTAMP"
+            ]
+          ],
+          [
+            "supplier-E",
+            [
+              "FUTURE_TIMESTAMP"
+            ]
+          ]
+        ]
+      },
+      "checks": {
+        "feasible": true,
+        "selected_supplier": true,
+        "total_cost": true,
+        "rejected:supplier-D": true,
+        "rejected:supplier-E": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.2912499476224184,
+        "p95": 0.7690999191254377,
+        "max": 4.24680020660162,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC7",
+      "group": "dataset",
+      "tags": [
+        "duplicate"
+      ],
+      "product_id": "TXT-PHY-02",
+      "input_offers": 3,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-D",
+        "total_cost": 732000,
+        "unique_offers_after_dedup": 2
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-D",
+        "total_cost": 732000,
+        "reason": null,
+        "rejected": []
+      },
+      "checks": {
+        "feasible": true,
+        "selected_supplier": true,
+        "total_cost": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.22195011842995882,
+        "p95": 1.0494000744074583,
+        "max": 4.405499901622534,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC8",
+      "group": "dataset",
+      "tags": [
+        "conflict"
+      ],
+      "product_id": "PAPER-A4-80",
+      "input_offers": 3,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-C",
+        "total_cost": 1600000,
+        "rejected": {
+          "supplier-D": [
+            "CONFLICTING_OFFER"
+          ]
+        },
+        "rejected_count_for_supplier": {
+          "supplier-D": 1
+        }
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-C",
+        "total_cost": 1600000,
+        "reason": null,
+        "rejected": [
+          [
+            "supplier-D",
+            [
+              "CONFLICTING_OFFER"
+            ]
+          ]
+        ]
+      },
+      "checks": {
+        "feasible": true,
+        "selected_supplier": true,
+        "total_cost": true,
+        "rejected:supplier-D": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.2117999829351902,
+        "p95": 0.40460005402565,
+        "max": 1.365999924018979,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC9",
+      "group": "dataset",
+      "tags": [
+        "superseded"
+      ],
+      "product_id": "CALC-570VN",
+      "input_offers": 3,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-E",
+        "total_cost": 7200000,
+        "rejected": {
+          "supplier-E": [
+            "SUPERSEDED"
+          ]
+        }
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-E",
+        "total_cost": 7200000,
+        "reason": null,
+        "rejected": [
+          [
+            "supplier-E",
+            [
+              "SUPERSEDED"
+            ]
+          ]
+        ]
+      },
+      "checks": {
+        "feasible": true,
+        "selected_supplier": true,
+        "total_cost": true,
+        "rejected:supplier-E": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.2534500090405345,
+        "p95": 1.9769000355154276,
+        "max": 6.005599861964583,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "SC10",
+      "group": "dataset",
+      "tags": [
+        "boundary_deadline"
+      ],
+      "product_id": "TXT-MATH-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-A",
+        "total_cost": 969000,
+        "rejected": {
+          "supplier-B": [
+            "MISSES_DEADLINE"
+          ]
+        }
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-A",
+        "total_cost": 969000,
+        "reason": null,
+        "rejected": [
+          [
+            "supplier-B",
+            [
+              "MISSES_DEADLINE"
+            ]
+          ]
+        ]
+      },
+      "checks": {
+        "feasible": true,
+        "selected_supplier": true,
+        "total_cost": true,
+        "rejected:supplier-B": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.2032499760389328,
+        "p95": 0.553100137040019,
+        "max": 2.5324998423457146,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "INV1_negative_price",
+      "group": "invalid_offer",
+      "tags": [
+        "invalid_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": "INVALID_OFFER"
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": [
+          [
+            "supplier-X1",
+            [
+              "INVALID_OFFER"
+            ]
+          ]
+        ]
+      },
+      "error": null,
+      "checks": {
+        "no_crash": true,
+        "good_offer_selected": true,
+        "bad_offer_rejected_as_INVALID_OFFER": true,
+        "invalid_timestamp_is_null": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.17690006643533707,
+        "p95": 0.2460000105202198,
+        "max": 0.5789001006633043,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "INV2_zero_price",
+      "group": "invalid_offer",
+      "tags": [
+        "invalid_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": "INVALID_OFFER"
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": [
+          [
+            "supplier-X2",
+            [
+              "INVALID_OFFER"
+            ]
+          ]
+        ]
+      },
+      "error": null,
+      "checks": {
+        "no_crash": true,
+        "good_offer_selected": true,
+        "bad_offer_rejected_as_INVALID_OFFER": true,
+        "invalid_timestamp_is_null": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.1833500573411584,
+        "p95": 0.26510003954172134,
+        "max": 0.7621000986546278,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "INV3_price_as_string",
+      "group": "invalid_offer",
+      "tags": [
+        "invalid_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": "INVALID_OFFER"
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": [
+          [
+            "supplier-X3",
+            [
+              "INVALID_OFFER"
+            ]
+          ]
+        ]
+      },
+      "error": null,
+      "checks": {
+        "no_crash": true,
+        "good_offer_selected": true,
+        "bad_offer_rejected_as_INVALID_OFFER": true,
+        "invalid_timestamp_is_null": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.17899996601045132,
+        "p95": 0.28449995443224907,
+        "max": 0.9467999916523695,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "INV4_float_stock",
+      "group": "invalid_offer",
+      "tags": [
+        "invalid_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": "INVALID_OFFER"
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": [
+          [
+            "supplier-X4",
+            [
+              "INVALID_OFFER"
+            ]
+          ]
+        ]
+      },
+      "error": null,
+      "checks": {
+        "no_crash": true,
+        "good_offer_selected": true,
+        "bad_offer_rejected_as_INVALID_OFFER": true,
+        "invalid_timestamp_is_null": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.16819988377392292,
+        "p95": 0.3458000719547272,
+        "max": 1.7981999553740025,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "INV5_missing_TTL",
+      "group": "invalid_offer",
+      "tags": [
+        "invalid_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": "INVALID_OFFER"
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": [
+          [
+            "supplier-X5",
+            [
+              "INVALID_OFFER"
+            ]
+          ]
+        ]
+      },
+      "error": null,
+      "checks": {
+        "no_crash": true,
+        "good_offer_selected": true,
+        "bad_offer_rejected_as_INVALID_OFFER": true,
+        "invalid_timestamp_is_null": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.05250005051493645,
+        "p95": 0.3847999032586813,
+        "max": 14.914500061422586,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "INV6_naive_timestamp",
+      "group": "invalid_offer",
+      "tags": [
+        "invalid_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": "INVALID_OFFER"
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": [
+          [
+            "supplier-X6",
+            [
+              "INVALID_OFFER"
+            ]
+          ]
+        ]
+      },
+      "error": null,
+      "checks": {
+        "no_crash": true,
+        "good_offer_selected": true,
+        "bad_offer_rejected_as_INVALID_OFFER": true,
+        "invalid_timestamp_is_null": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.061549944803118706,
+        "p95": 0.2064998261630535,
+        "max": 17.14860019274056,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "INV7_legacy_field_names",
+      "group": "invalid_offer",
+      "tags": [
+        "invalid_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": "INVALID_OFFER"
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": [
+          [
+            "supplier-X7",
+            [
+              "INVALID_OFFER"
+            ]
+          ]
+        ]
+      },
+      "error": null,
+      "checks": {
+        "no_crash": true,
+        "good_offer_selected": true,
+        "bad_offer_rejected_as_INVALID_OFFER": true,
+        "invalid_timestamp_is_null": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.07040007039904594,
+        "p95": 0.10469998233020306,
+        "max": 0.6530999671667814,
+        "runs": 1000
+      }
+    },
+    {
+      "case_id": "INV8_not_an_object",
+      "group": "invalid_offer",
+      "tags": [
+        "invalid_offer"
+      ],
+      "product_id": "PHY-LAB-01",
+      "input_offers": 2,
+      "expected": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": "INVALID_OFFER"
+      },
+      "actual": {
+        "feasible": true,
+        "selected_supplier": "supplier-OK",
+        "rejected": [
+          [
+            null,
+            [
+              "INVALID_OFFER"
+            ]
+          ]
+        ]
+      },
+      "error": null,
+      "checks": {
+        "no_crash": true,
+        "good_offer_selected": true,
+        "bad_offer_rejected_as_INVALID_OFFER": true,
+        "invalid_timestamp_is_null": true
+      },
+      "correct": true,
+      "order_invariant": true,
+      "explainable": true,
+      "latency_ms": {
+        "p50": 0.027799978852272034,
+        "p95": 0.11019990779459476,
+        "max": 1.2240000069141388,
+        "runs": 1000
+      }
+    }
+  ]
+}
