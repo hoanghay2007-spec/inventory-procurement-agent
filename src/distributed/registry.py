@@ -99,7 +99,8 @@ class RegistryClient:
     async def get_status(self, agent_id: str) -> dict[str, Any]:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("agent_id must be a non-empty string")
-        encoded_id = quote(agent_id.strip(), safe="")
+        normalized_agent_id = agent_id.strip()
+        encoded_id = quote(normalized_agent_id, safe="")
         url = f"{self.config.registry_url}/v1/agents/{encoded_id}/status"
         try:
             response = await self.client.get(url)
@@ -110,7 +111,7 @@ class RegistryClient:
 
         if not isinstance(body, dict):
             raise RegistryError("Registry status response must be an object")
-        if body.get("agent_id") != agent_id:
+        if body.get("agent_id") != normalized_agent_id:
             raise RegistryError("Registry status response agent_id mismatch")
         if not isinstance(body.get("status"), str):
             raise RegistryError("Registry status response has invalid status")
